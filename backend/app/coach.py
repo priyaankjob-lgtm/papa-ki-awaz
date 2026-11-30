@@ -46,6 +46,8 @@ HINDI_NUM = {
     "chaar": 4, "पांच": 5, "पाँच": 5, "paanch": 5, "panch": 5, "छह": 6, "छः": 6, "छे": 6, "chhe": 6,
     "che": 6, "chheh": 6, "सात": 7, "saat": 7, "आठ": 8, "aath": 8, "नौ": 9, "nau": 9, "दस": 10,
     "das": 10, "ग्यारह": 11, "gyarah": 11, "बारह": 12, "barah": 12,
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "chhah": 6, "chah": 6, "teen": 3,
 }
 NUM_WORD = {1: "एक", 2: "दो", 3: "तीन", 4: "चार", 5: "पाँच", 6: "छह", 7: "सात", 8: "आठ",
             9: "नौ", 10: "दस", 11: "ग्यारह", 12: "बारह"}
@@ -195,6 +197,10 @@ async def extract(field: str, text: str) -> dict:
         r = _rules_extract(field, text)
         if not r.get("unclear"):
             return r
+    # age and time are only read back and shown, so accept what he said rather than getting stuck;
+    # the confirm step ("सही है?") lets him correct it
+    if field in ("child_age", "nudge_time") and len(text) <= 40:
+        return {"value": to_devanagari(text).strip(" ।.,!?"), "unclear": False}
     if j:
         return {"unclear": True}
 
