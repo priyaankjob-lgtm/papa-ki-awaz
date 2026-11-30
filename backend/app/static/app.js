@@ -256,7 +256,7 @@ function onChip(label) {
   if (label === "अगला इनाम? 🎁") return submit("मेरा अगला इनाम क्या है");
   if (label === "इनाम देखें 🎁") return switchTab("rewards");
   if (tab === "ask" && !CHIP_CODES[label]) return submit(label);
-  submit(label.replace(/[^ऀ-ॿ\s]/g, "").trim(), CHIP_CODES[label]);
+  submit(label.replace(/[^\u0900-\u097F0-9\s]/g, "").trim(), CHIP_CODES[label]);
 }
 
 // ---------------- turns ----------------
