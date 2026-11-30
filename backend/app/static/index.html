@@ -6,7 +6,7 @@
 <title>पापा की आवाज़</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/static/style.css" />
+<link rel="stylesheet" href="/static/style.css?v=3" />
 </head>
 <body>
 <div id="app">
@@ -23,7 +23,7 @@
         <input type="checkbox" id="demoToggle" />
         <span>डेमो</span>
       </label>
-      <button id="nextDay" class="ghost small" title="डेमो के लिए: अगला दिन">अगला दिन ⏭</button>
+      <button id="skip" class="ghost small" title="डेमो के लिए: समय आगे बढ़ाएँ">समय आगे ⏩</button>
     </div>
   </header>
 
@@ -33,28 +33,30 @@
       <button id="replay" class="replay" aria-label="फिर से सुनिए">🔊</button>
       <p id="captionText">…</p>
     </div>
-    <div id="indicator" class="indicator idle"><span class="dot"></span><span id="indicatorText">बोलिए, मैं सुन रहा हूँ</span></div>
-    <div id="heard" class="heard hidden"></div>
-    <div class="input-row">
-      <textarea id="speech" rows="2" placeholder="बोलिए…" autocomplete="off" autofocus></textarea>
-      <button id="mic" class="mic" aria-label="माइक">🎙️</button>
+    <div class="talk">
+      <button id="mic" class="mic-orb" aria-label="बोलिए">🎙️</button>
+      <div class="talk-side">
+        <div id="indicator" class="indicator idle"><span class="dot"></span><span id="indicatorText">बोलिए, मैं सुन रहा हूँ</span></div>
+        <div id="heard" class="heard">बोलने के लिए 🎙️ दबाइए, या Wispr Flow से बोलिए।</div>
+      </div>
     </div>
-    <div class="hint">Wispr Flow से बोलिए, रुकने के 1.5 सेकंड बाद अपने आप भेज दूँगा।</div>
+    <!-- Wispr Flow types the father's speech here. The box is hidden; it only carries the text. -->
+    <textarea id="speech" class="sr-input" aria-label="बोलिए" autocomplete="off"></textarea>
     <div id="chips" class="chips"></div>
   </section>
 
   <main>
     <section id="tab-today" class="tab active"></section>
     <section id="tab-potli" class="tab"></section>
-    <section id="tab-circle" class="tab"></section>
+    <section id="tab-leaders" class="tab"></section>
     <section id="tab-ask" class="tab"></section>
   </main>
 
   <nav id="tabs">
-    <button data-tab="today" class="active"><span>☀️</span>आज</button>
+    <button data-tab="today" class="active"><span>☀️</span>आज का काम</button>
     <button data-tab="potli"><span>👝</span>पोटली</button>
-    <button data-tab="circle"><span>🤝</span>दोस्त</button>
-    <button data-tab="ask"><span>❓</span>पूछो</button>
+    <button data-tab="leaders"><span>🏆</span>लीडरबोर्ड</button>
+    <button data-tab="ask"><span>🙋</span>भैया से पूछो</button>
   </nav>
 </div>
 
@@ -67,6 +69,6 @@
   </div>
 </div>
 
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=3"></script>
 </body>
 </html>

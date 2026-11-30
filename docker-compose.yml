@@ -17,6 +17,8 @@ services:
       - SARVAM_API_KEY=${SARVAM_API_KEY:-}
       - SARVAM_TTS_SPEAKER=${SARVAM_TTS_SPEAKER:-shubh}
       - OPENAI_TTS_KEY=${OPENAI_TTS_KEY:-}
+      - TASK_HOURS=${TASK_HOURS:-12}
+      - REMINDER_HOURS=${REMINDER_HOURS:-6}
     volumes:
       - papa-data:/data
     restart: unless-stopped

@@ -35,6 +35,7 @@ docker compose up --build
 | `ELEVENLABS_MODEL` | Optional | Default `eleven_multilingual_v2` |
 | `SARVAM_API_KEY`, `SARVAM_TTS_SPEAKER` | Optional | Alternative Hindi voice (Sarvam bulbul) |
 | `OPENAI_TTS_KEY` | Optional | Alternative voice (OpenAI TTS, "onyx") |
+| `TASK_HOURS`, `REMINDER_HOURS` | Optional | Task window (default 12 h) and when the reminder plays (default 6 h) |
 
 Voice order: ElevenLabs → Sarvam → OpenAI → browser `speechSynthesis` (hi-IN). Data is stored in SQLite in the `papa-data` Docker volume.
 
@@ -42,9 +43,10 @@ Voice order: ElevenLabs → Sarvam → OpenAI → browser `speechSynthesis` (hi-
 
 ## How the voice works
 
-- **Input:** the father speaks and **Wispr Flow** dictates it as text into one large, auto-focused box ("बोलिए…"). The app **auto-submits 1.5 seconds after the text stops changing**, so nothing needs to be typed or tapped. On phones without Wispr Flow, the 🎙️ button uses the browser's Hindi speech recognition and feeds the same box.
-- **Output:** every reply is **spoken automatically** in a Hindi male voice, with a large Devanagari caption and a 🔊 replay button.
-- **Indicator:** "सुन रहा हूँ…" while he is speaking, "समझ रहा हूँ…" while thinking, "बोल रहा हूँ…" while the reply plays. Starting to speak interrupts the reply.
+- **Voice only, no typing.** There is no visible text box. In **आज का काम** the mic is **hands-free**: after every spoken reply the app starts listening again by itself, until the task is settled (onboarding → task → accepted). Check-in, reminders and the next task restart the conversation.
+- **Wispr Flow:** a hidden, always-focused input receives Wispr Flow dictation, and the app **auto-submits 1.5 seconds after the text stops changing**. On phones without Wispr Flow, the browser's Hindi speech recognition (hi-IN) does the same job.
+- **Output:** every reply is **spoken automatically** in a Hindi male voice, with a large Devanagari caption and a 🔊 replay button. Listening pauses while the app speaks, and starting to speak interrupts it.
+- **Indicator:** "सुन रहा हूँ…" while listening, "समझ रहा हूँ…" while thinking, "बोल रहा हूँ…" while the reply plays.
 - **Mixed language:** accepts Devanagari, Roman Hindi or both. The original words are kept and a Devanagari version is stored. The coach always replies in simple spoken Hindi and never corrects his language.
 - **Noise:** if a transcript is empty, too short or nonsensical, the app doesn't guess. It says "थोड़ा शोर है, फिर से बोलिए?". After two failures it highlights big tap chips.
 - **Fallback chips** after every step: "हो गया ✅", "नहीं हुआ 😕", "कल करूँगा" (and "ठीक है / कुछ और", "हाँ / नहीं" where relevant).
@@ -52,24 +54,25 @@ Voice order: ElevenLabs → Sarvam → OpenAI → browser `speechSynthesis` (hi-
 ## What's built (and works in this repo)
 
 1. **Voice onboarding (under 60 s):** name → child's name → age → nudge time → confirms back ("तो आप रमेश हैं, और रिया की उम्र तीन साल है। सही है?") → asks consent to save notes privately. Roman names are converted to Devanagari.
-2. **आज (Today):** one task from a **25-step ladder**: खेल → खाना खिलाना → सीखना-सिखाना (कहानी, गिनती, रंग) → सुलाना → घर के काम. Saying "कुछ और" offers two alternatives ("पहला / दूसरा").
-3. **Evening check-in:** "आज का काम कैसा रहा?" The LLM classifies **did it / struggled / didn't / later** plus his feeling.
+2. **🎯 आज का काम (time-bound task):** one task from a **25-step ladder**: खेल → खाना खिलाना → सीखना-सिखाना (कहानी, गिनती, रंग) → सुलाना → घर के काम. Saying "कुछ और" offers two alternatives. When he says yes, a **12-hour timer** starts (`TASK_HOURS`), with **one spoken reminder half-way** (`REMINDER_HOURS`, also a browser notification). The next task arrives only when the timer ends.
+3. **Check-in:** "आज का काम कैसा रहा?" The LLM classifies **did it / struggled / didn't / later** plus his feeling.
    - Did it → celebrates using his own words, saves to पोटली, marks a category's first success as **⭐ पहली बार**, moves one step up the ladder.
-   - Struggled → "पहली बार सबके साथ ऐसा होता है।" + one tip + an easier version tomorrow.
+   - Struggled → "पहली बार सबके साथ ऐसा होता है।" + one tip + an easier version next time.
    - Didn't → "कोई बात नहीं, कल छोटी सी कोशिश करें?" + a smaller task. Never guilt.
-4. **पूछो (Ask):** short spoken answers to everyday questions. Medical questions are always sent to a doctor or ASHA worker, and medicine doses are never given. If he sounds distressed, the coach responds with care and suggests talking to someone he trusts (Tele-MANAS 14416).
-5. **पोटली (Diary):** saved moments with date, Hindi caption, his own words, a ▶ play button, and highlighted "पहली बार" moments.
+   After the check-in, **आज का काम is locked with a countdown to the next task**; only **भैया से पूछो** is used until then.
+4. **🙋 भैया से पूछो (Ask):** short spoken answers to everyday questions. Medical questions are always sent to a doctor or ASHA worker, and medicine doses are never given. If he sounds distressed, the coach responds with care and suggests talking to someone he trusts (Tele-MANAS 14416).
+5. **👝 पोटली (Diary):** saved moments with date, Hindi caption, his own words, a ▶ play button, and highlighted "पहली बार" moments.
 6. **इस हफ़्ते की कहानी:** a ~60-second spoken story built only from the week's real check-ins (and the mother's note), with soft background music (Web Audio) and a **WhatsApp share** button.
-7. **दोस्त (Dad Circle, mocked):** 7 seeded notes from other fathers. He can say or tap "शाबाश!". Sharing his own moment asks for consent every time.
+7. **🏆 लीडरबोर्ड:** fathers ranked by care tasks completed in the last 30 days, with "पहली बार" counts. He can say or tap "शाबाश!" for others, or ask "मेरा नंबर क्या है?". His own count is real; the other fathers are seeded samples in this prototype.
 8. **Mother check-in (weekly, optional):** "इस हफ़्ते पापा ने क्या-क्या किया?" then a short appreciation message for him, which appears in पोटली and the Sunday story.
-9. **Demo toggle:** preloads रमेश and रिया (3 years) with two weeks of check-ins, four "पहली बार" moments, a mother's note and a ready Sunday story. The **अगला दिन ⏭** button moves to the next day so judges can see the full loop in 2 minutes.
+9. **Demo toggle:** preloads रमेश and रिया (3 years) with two weeks of check-ins, four "पहली बार" moments, a mother's note and a ready Sunday story. **समय आगे ⏩** jumps the clock to the reminder, then to the next task, so judges see the whole loop in 2 minutes.
 
 ### Coach persona
-A warm, gently funny "बड़े भाई". Simple spoken Hindi in Devanagari, always uses the father's and child's names, praises identity ("आप वो पापा हैं जो कोशिश करते हैं।"), not points. No badges, cash or leaderboards. Tasks are framed as fun with the child, never as "helping the wife". Task wording is gender-neutral so it works for a son or a daughter.
+A warm, gently funny "बड़े भाई". Simple spoken Hindi in Devanagari, always uses the father's and child's names, praises identity ("आप वो पापा हैं जो कोशिश करते हैं।"). The leaderboard counts care tasks done, not money or prizes. Tasks are framed as fun with the child, never as "helping the wife". Task wording is gender-neutral so it works for a son or a daughter.
 
 ### Prototype limits (honest list)
-- It is a mobile-first **web app**. Real morning nudges at his chosen time (WhatsApp voice note / push) are on the roadmap. Today the nudge appears when he opens the app.
-- Dad Circle posts are seeded samples. There is no multi-user backend yet (single family per install).
+- It is a mobile-first **web app**. The reminder and next-task nudges play while the app is open (and as browser notifications). Pushing them to a closed phone as WhatsApp voice notes is on the roadmap.
+- Other fathers on the leaderboard are seeded samples. There is no multi-user backend yet (single family per install).
 - Without an LLM key, understanding uses keyword rules, so accents and unusual phrasing are handled much better with a key.
 
 ---
@@ -97,12 +100,12 @@ Downstream dependencies: **Wispr Flow** (speech input), **Anthropic Claude** (un
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/state` | Profile, onboarding stage, today's task and phase |
-| POST | `/api/turn` | One spoken turn: `{mode, text, chip?, extra?}` with mode `onboard`, `today`, `ask`, `circle`, `mother_did`, `mother_msg`, `share_confirm` |
+| POST | `/api/turn` | One spoken turn: `{mode, text, chip?, extra?}` with mode `onboard`, `today`, `ask`, `leaders`, `mother_did`, `mother_msg` |
 | POST | `/api/tts` | `{text}` → base64 audio (or null for browser voice) |
 | GET | `/api/potli` | Diary entries, this week's story, mother notes |
 | POST | `/api/story` | Build this week's story from real check-ins |
-| GET / POST | `/api/circle`, `/api/circle/{id}/shabash` | Dad Circle |
-| POST | `/api/demo`, `/api/next-day` | Demo toggle, move to next day |
+| GET / POST | `/api/leaderboard`, `/api/leaders/{id}/shabash` | Leaderboard |
+| POST | `/api/demo`, `/api/skip` | Demo toggle, jump the clock to the next reminder / task |
 
 ## Built with Wispr Flow
 The product requirements and prompts to the AI coding tool were dictated with Wispr Flow, and the app's own input is designed around Wispr Flow dictation.

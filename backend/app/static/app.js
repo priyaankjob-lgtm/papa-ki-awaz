@@ -1,6 +1,7 @@
-// Papa Ki Awaz: voice-first client.
-// Input: Wispr Flow (or the mic button) types speech into the box; we auto-submit
-// 1.5 s after the text stops changing. Output: every reply is spoken aloud.
+// Papa Ki Awaz: voice-only client.
+// Input: the phone/browser mic (hands-free in "आज का काम" until the task is settled), or Wispr Flow,
+// which types speech into a hidden box. Text is sent 1.5 s after it stops changing.
+// Output: every reply is spoken aloud with a large Devanagari caption.
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -8,16 +9,18 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 let S = null;            // server state
 let tab = "today";
-let flow = null;         // temporary flow: {mode, extra}
+let flow = null;         // temporary flow: {mode, extra, chips}
 let fails = {};          // unclear-input count per mode
-let timer = null;
+let timer = null;        // 1.5 s auto-submit timer
 let busy = false;
 let audioEl = null;
 let music = null;
 let lastSpoken = "";
 let askLog = [];
-let lastShare = null;
 let lastText = "";
+let handsFree = false;   // keep listening after each reply
+let clockOffset = 0;     // server clock - browser clock (ms)
+let started = false;
 
 const CHIP_CODES = {
   "हो गया ✅": "did", "नहीं हुआ 😕": "didnt", "कल करूँगा": "later",
@@ -27,8 +30,8 @@ const CHIP_CODES = {
 const ASK_CHIPS = ["बच्चा रात को बार-बार उठता है, क्या करूँ?", "बच्चा खाना नहीं खाता", "लोग कहेंगे ये औरतों का काम है"];
 const TAB_INTRO = {
   potli: "ये आपकी पोटली है। कहानी सुननी हो तो 'कहानी' बोलिए।",
-  circle: "ये हैं आप जैसे पापा। किसी को हौसला देना हो तो 'शाबाश' बोलिए।",
-  ask: "कुछ भी पूछिए। जैसे, बच्चा रात को बार-बार उठता है, क्या करूँ?",
+  leaders: "ये हैं इस महीने के सुपर पापा। किसी को हौसला देना हो तो 'शाबाश' बोलिए।",
+  ask: "बच्चे के बारे में कुछ भी पूछिए। जैसे, बच्चा रात को बार-बार उठता है, क्या करूँ?",
 };
 
 // ---------------- API ----------------
@@ -38,18 +41,20 @@ async function api(path, body) {
   });
   return r.json();
 }
+const serverNow = () => Date.now() + clockOffset;
+const ts = (s) => (s ? Date.parse(s) : null);
 
-// ---------------- speech output ----------------
+// ---------------- indicator ----------------
 function setIndicator(kind, text) {
-  const ind = $("#indicator");
-  ind.className = "indicator " + kind;
+  $("#indicator").className = "indicator " + kind;
   $("#indicatorText").textContent = text || {
-    idle: "बोलिए, मैं सुन रहा हूँ", listening: "सुन रहा हूँ…", speaking: "बोल रहा हूँ…", thinking: "समझ रहा हूँ…",
+    idle: "बोलने के लिए 🎙️ दबाइए", listening: "सुन रहा हूँ… बोलिए", speaking: "बोल रहा हूँ…", thinking: "समझ रहा हूँ…",
   }[kind];
 }
 
+// ---------------- speech output ----------------
 function stopSpeaking() {
-  if (audioEl) { audioEl.pause(); audioEl = null; }
+  if (audioEl) { audioEl.onended = null; audioEl.pause(); audioEl = null; }
   if (window.speechSynthesis) speechSynthesis.cancel();
   stopMusic();
 }
@@ -60,12 +65,13 @@ function pickHindiVoice() {
 }
 
 async function speak(text, opts = {}) {
+  stopListening();
   stopSpeaking();
   lastSpoken = text;
-  if (!text) return;
+  if (!text) return afterSpeech();
   setIndicator("speaking");
   if (opts.music) startMusic();
-  const done = () => { stopMusic(); setIndicator("idle"); $("#speech").focus(); };
+  const done = () => { stopMusic(); afterSpeech(); };
   if (S && S.status && S.status.tts !== "browser") {
     try {
       const r = await api("/api/tts", { text });
@@ -89,9 +95,15 @@ async function speak(text, opts = {}) {
   speechSynthesis.speak(u);
 }
 
+function afterSpeech() {
+  setIndicator("idle");
+  focusBox();
+  if (handsFree) startListening();
+}
+
 function say(text, opts) {
   $("#captionText").textContent = text;
-  speak(text, opts);
+  return speak(text, opts);
 }
 
 // soft music bed for the Sunday story (Web Audio, no files needed)
@@ -129,6 +141,70 @@ function stopMusic() {
   music = null;
 }
 
+// ---------------- speech input ----------------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+let silentTries = 0;
+
+function focusBox() { if (started) $("#speech").focus({ preventScroll: true }); }
+
+function startListening() {
+  if (!SR || rec || busy) { setIndicator("listening", SR ? undefined : "बोलिए (Wispr Flow से)"); focusBox(); return; }
+  rec = new SR();
+  rec.lang = "hi-IN";
+  rec.interimResults = true;
+  rec.continuous = false;
+  let heardSomething = false;
+  $("#mic").className = "mic-orb on";
+  setIndicator("listening");
+  rec.onresult = (e) => {
+    heardSomething = true;
+    const t = Array.from(e.results).map((r) => r[0].transcript).join(" ");
+    $("#speech").value = t;
+    onTextChanged();
+  };
+  rec.onerror = () => {};
+  rec.onend = () => {
+    rec = null;
+    $("#mic").className = "mic-orb";
+    const pending = $("#speech").value.trim();
+    if (pending) { submit(pending); return; }
+    if (handsFree && !heardSomething && silentTries < 3) { silentTries++; startListening(); return; }
+    silentTries = 0;
+    setIndicator("idle");
+  };
+  try { rec.start(); } catch (e) { rec = null; }
+}
+
+function stopListening() {
+  if (rec) { rec.onend = null; try { rec.abort(); } catch (e) {} rec = null; }
+  $("#mic").className = "mic-orb";
+}
+
+function onTextChanged() {
+  const v = $("#speech").value;
+  if (!v.trim()) return;
+  if (audioEl || (window.speechSynthesis && speechSynthesis.speaking)) stopSpeaking(); // barge-in
+  setIndicator("listening");
+  $("#heard").textContent = `🎙️ ${v}`;
+  clearTimeout(timer);
+  timer = setTimeout(() => submit($("#speech").value), 1500);
+}
+
+$("#speech").addEventListener("input", onTextChanged);   // Wispr Flow typing
+$("#speech").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit($("#speech").value); }
+});
+$("#mic").onclick = (e) => {
+  e.stopPropagation();
+  if (rec) { handsFree = false; stopListening(); setIndicator("idle"); return; }
+  stopSpeaking();
+  silentTries = 0;
+  startListening();
+};
+$("#replay").onclick = (e) => { e.stopPropagation(); speak(lastSpoken); };
+document.addEventListener("click", (e) => { if (!e.target.closest("a")) focusBox(); });
+
 // ---------------- chips ----------------
 function setChips(list, attention = false) {
   const box = $("#chips");
@@ -136,7 +212,7 @@ function setChips(list, attention = false) {
   box.classList.toggle("attention", attention);
   (list || []).forEach((label) => {
     const b = el("button", "chip", esc(label));
-    b.onclick = () => onChip(label);
+    b.onclick = (e) => { e.stopPropagation(); onChip(label); };
     box.appendChild(b);
   });
 }
@@ -146,25 +222,25 @@ function defaultChips() {
   if (!S.onboarded) return S.chips || [];
   if (tab === "today") return S.today.chips;
   if (tab === "potli") return ["कहानी सुनाओ 📖", "मम्मी की बात 💬"];
-  if (tab === "circle") return ["शाबाश! 👏"];
+  if (tab === "leaders") return ["शाबाश! 👏", "मेरा नंबर? 🏆"];
   if (tab === "ask") return ASK_CHIPS;
   return [];
 }
 
 function onChip(label) {
-  if (label === "दोस्तों को बताएँ 🤝") return startShare(lastShare);
   if (label === "कहानी सुनाओ 📖") return playStory();
   if (label === "मम्मी की बात 💬") return startMother();
+  if (label === "भैया से पूछो 🙋") return switchTab("ask");
+  if (label === "मेरा नंबर? 🏆") return submit("मेरा नंबर क्या है");
   if (tab === "ask" && !CHIP_CODES[label]) return submit(label);
-  const code = CHIP_CODES[label];
-  submit(label.replace(/[^ऀ-ॿ\s]/g, "").trim(), code);
+  submit(label.replace(/[^ऀ-ॿ\s]/g, "").trim(), CHIP_CODES[label]);
 }
 
-// ---------------- input ----------------
+// ---------------- turns ----------------
 function currentMode() {
   if (flow) return flow.mode;
   if (!S.onboarded) return "onboard";
-  return { today: "today", ask: "ask", circle: "circle", potli: "potli" }[tab];
+  return { today: "today", ask: "ask", leaders: "leaders", potli: "potli" }[tab];
 }
 
 async function submit(text, chip) {
@@ -172,21 +248,22 @@ async function submit(text, chip) {
   clearTimeout(timer);
   if (busy || (!text && !chip)) return;
   busy = true;
+  stopListening();
   stopSpeaking();
   $("#speech").value = "";
   lastText = text;
-  if (text) { $("#heard").textContent = `आपने कहा: "${text}"`; $("#heard").classList.remove("hidden"); }
+  if (text) $("#heard").textContent = `आपने कहा: “${text}”`;
   setIndicator("thinking");
   const mode = currentMode();
   try {
-    if (mode === "potli") return await potliVoice(text);
+    if (mode === "potli") { busy = false; return potliVoice(text); }
     const r = await api("/api/turn", { mode, text, chip: chip || null, extra: flow ? flow.extra : null });
+    busy = false;
     await handleReply(mode, r);
   } catch (e) {
     console.error(e);
-    say("माफ़ कीजिए, कुछ गड़बड़ हो गई। फिर से बोलिए?");
-  } finally {
     busy = false;
+    say("माफ़ कीजिए, कुछ गड़बड़ हो गई। फिर से बोलिए?");
   }
 }
 
@@ -194,97 +271,65 @@ async function handleReply(mode, r) {
   if (r.unclear) {
     fails[mode] = (fails[mode] || 0) + 1;
     if (fails[mode] >= 2) {
-      say("कोई बात नहीं, नीचे बटन दबा दीजिए।");
       setChips(r.chips || defaultChips(), true);
-    } else {
-      say(r.reply || "थोड़ा शोर है, फिर से बोलिए?");
-      setChips(r.chips || defaultChips());
+      return say("कोई बात नहीं, नीचे बटन दबा दीजिए।");
     }
-    return;
+    setChips(r.chips || defaultChips());
+    return say(r.reply || "थोड़ा शोर है, फिर से बोलिए?");
   }
   fails[mode] = 0;
 
   if (r.next_mode === "today") flow = null;
   else if (r.next_mode) flow = { mode: r.next_mode, extra: r.extra || null, chips: r.chips || [] };
 
-  lastShare = r.share_entry || null;
-
   if (mode === "ask") {
     askLog.unshift({ q: lastText, a: r.reply, medical: r.medical, distress: r.distress });
     renderAsk();
   }
   if (r.refresh) await refresh();
-  say(r.reply);
+  // hands-free: keep the conversation going in "आज का काम" until the task is settled
+  if (mode === "onboard" || mode === "today") handsFree = r.listen !== undefined ? r.listen : !S.onboarded || S.today.phase === "nudge";
+  else if (mode === "mother_did") handsFree = true;
+  else handsFree = false;
   setChips(r.chips && r.chips.length ? r.chips : defaultChips());
+  say(r.reply);
 }
 
-// potli voice commands are handled on the client
-async function potliVoice(text) {
-  busy = false;
+function potliVoice(text) {
   if (/कहानी|kahani|story/i.test(text)) return playStory();
   if (/मम्मी|माँ|mummy|mom|maa/i.test(text)) return startMother();
   fails.potli = (fails.potli || 0) + 1;
-  if (fails.potli >= 2) { say("कोई बात नहीं, नीचे बटन दबा दीजिए।"); setChips(defaultChips(), true); return; }
+  if (fails.potli >= 2) { setChips(defaultChips(), true); return say("कोई बात नहीं, नीचे बटन दबा दीजिए।"); }
   say("कहानी सुनने के लिए 'कहानी' बोलिए, या मम्मी की बात के लिए 'मम्मी' बोलिए।");
 }
 
 function startMother() {
-  tab !== "potli" && switchTab("potli", true);
+  if (tab !== "potli") switchTab("potli", true);
   flow = { mode: "mother_did", chips: [] };
-  say("नमस्ते! इस हफ़्ते पापा ने क्या-क्या किया?");
+  handsFree = true;
   setChips([]);
+  say("नमस्ते! इस हफ़्ते पापा ने क्या-क्या किया?");
 }
 
-function startShare(entryId) {
-  if (!entryId) return;
-  flow = { mode: "share_confirm", extra: { entry_id: entryId }, chips: ["हाँ ✅", "नहीं ❌"] };
-  say("ये पल दोस्तों को दिखाऊँ? सिर्फ़ आपका नाम दिखेगा। हाँ या नहीं?");
-  setChips(flow.chips);
+function startCheckin() {
+  handsFree = true;
+  setChips(S.today.chips);
+  say(S.today.checkin_question);
 }
-
-$("#speech").addEventListener("input", () => {
-  const v = $("#speech").value;
-  if (!v.trim()) { setIndicator("idle"); return; }
-  if (audioEl || (window.speechSynthesis && speechSynthesis.speaking)) stopSpeaking(); // barge-in
-  setIndicator("listening");
-  clearTimeout(timer);
-  timer = setTimeout(() => submit($("#speech").value), 1500);
-});
-$("#speech").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit($("#speech").value); }
-});
-$("#replay").onclick = () => speak(lastSpoken);
-
-// optional mic (browser speech recognition) for phones without Wispr Flow
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null;
-if (!SR) $("#mic").classList.add("hidden");
-$("#mic").onclick = () => {
-  if (rec) { rec.stop(); return; }
-  stopSpeaking();
-  rec = new SR();
-  rec.lang = "hi-IN";
-  rec.interimResults = true;
-  rec.continuous = false;
-  $("#mic").classList.add("on");
-  setIndicator("listening");
-  rec.onresult = (e) => {
-    const t = Array.from(e.results).map((r) => r[0].transcript).join(" ");
-    $("#speech").value = t;
-    $("#speech").dispatchEvent(new Event("input"));
-  };
-  rec.onend = () => { $("#mic").classList.remove("on"); rec = null; };
-  rec.onerror = () => { $("#mic").classList.remove("on"); rec = null; };
-  rec.start();
-};
 
 // ---------------- rendering ----------------
 const fmtDate = (d) => new Intl.DateTimeFormat("hi-IN", { day: "numeric", month: "long", weekday: "long" }).format(new Date(d + "T00:00:00"));
+const pad = (n) => String(n).padStart(2, "0");
+function countdown(ms) {
+  if (ms <= 0) return "00:00:00";
+  const s = Math.floor(ms / 1000);
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
+}
 
 function renderHeader() {
   const st = S.status;
   const llm = st.llm ? `AI: ${st.llm}` : "AI key नहीं: नियम वाला मोड";
-  const tts = { sarvam: "आवाज़: Sarvam", openai: "आवाज़: OpenAI", browser: "आवाज़: browser" }[st.tts];
+  const tts = { elevenlabs: "आवाज़: ElevenLabs", sarvam: "आवाज़: Sarvam", openai: "आवाज़: OpenAI", browser: "आवाज़: browser" }[st.tts];
   $("#statusPill").textContent = `${llm} · ${tts}`;
   $("#demoToggle").checked = !!S.demo;
   document.querySelectorAll("#tabs button").forEach((b) => { b.disabled = !S.onboarded && b.dataset.tab !== "today"; });
@@ -294,25 +339,88 @@ function renderToday() {
   const box = $("#tab-today");
   box.innerHTML = "";
   if (!S.onboarded) {
-    box.appendChild(el("div", "card", `<h3>पहली मुलाक़ात 👋</h3><div class="muted">बस 4 सवाल: आपका नाम, बच्चे का नाम, उम्र, और सुबह किस समय बात करें। सब बोलकर।</div>`));
+    box.appendChild(el("div", "card", `<div class="today-title">👋 पहली मुलाक़ात</div><div class="muted">बस 4 सवाल: आपका नाम, बच्चे का नाम, उम्र, और किस समय बात करें। सब बोलकर, बटन दबाने की ज़रूरत नहीं।</div>`));
     return;
   }
-  const t = S.today.task;
+  const T = S.today;
+  const t = T.task;
   const p = S.profile;
-  const phaseLabel = { nudge: "☀️ सुबह का काम", checkin: "🌙 शाम: कैसा रहा?", complete: "✅ आज का हो गया" }[S.today.phase];
   const ladder = Array.from({ length: t.total }, (_, i) =>
     `<span class="${i < p.ladder_idx ? "done" : i === t.idx ? "now" : ""}"></span>`).join("");
-  const card = el("div", "card task-card", `
-    <div class="task-meta"><span>${phaseLabel}</span><span>सीढ़ी ${t.step}/${t.total} · ${esc(t.category)}${t.easy ? " · आसान" : ""}</span></div>
-    <div class="task-text">${esc(t.text)}</div>
-    <div class="tip">💡 ${esc(t.tip)}</div>
-    <div class="ladder">${ladder}</div>
-    <div class="cats"><span>खेल</span><span>खाना</span><span>सीखना</span><span>सुलाना</span><span>घर</span></div>`);
-  box.appendChild(card);
-  if (S.today.alts) {
-    S.today.alts.forEach((a, i) => box.appendChild(el("div", "card", `<span class="badge soft">${i === 0 ? "पहला" : "दूसरा"}</span><div class="task-text" style="font-size:18px">${esc(a.text)}</div>`)));
+
+  if (T.phase === "complete") {
+    box.appendChild(el("div", "card locked", `
+      <div class="today-title" style="justify-content:center">✅ आज का काम पूरा!</div>
+      <div class="muted">अगला काम मिलेगा</div>
+      <div class="big-clock" id="lockClock">--:--:--</div>
+      <div class="muted">में। तब तक कोई सवाल हो तो 🙋 भैया से पूछो।</div>
+      <button class="cta" id="goAsk" style="background:var(--primary)">🙋 भैया से पूछो</button>`));
+    box.querySelector("#goAsk").onclick = (e) => { e.stopPropagation(); switchTab("ask"); };
+  } else {
+    const card = el("div", "card task-card", `
+      <div class="today-title">🎯 आज का काम <small>${T.phase === "nudge" ? "नया" : "चल रहा है"}</small></div>
+      <div class="task-meta"><span>सीढ़ी ${t.step}/${t.total} · ${esc(t.category)}${t.easy ? " · आसान" : ""}</span></div>
+      <div class="task-text">${esc(t.text)}</div>
+      <div class="tip">💡 ${esc(t.tip)}</div>
+      ${T.phase === "checkin" ? `
+        <div class="timer">
+          <div class="t-row"><span>🔔 याद दिलाऊँगा</span><span class="clock" id="remindClock">--:--:--</span></div>
+          <div class="t-row"><span>⏳ समय बचा</span><span class="clock" id="dueClock">--:--:--</span></div>
+          <div class="bar"><span id="timeBar" style="width:0%"></span></div>
+        </div>
+        <button class="cta" id="checkinBtn">🎙️ बताइए, कैसा रहा?</button>` : `
+        <div class="timer"><div class="t-row"><span>⏳ हाँ बोलते ही ${T.task_hours} घंटे का समय शुरू होगा</span></div></div>`}
+      <div class="ladder">${ladder}</div>
+      <div class="cats"><span>खेल</span><span>खाना</span><span>सीखना</span><span>सुलाना</span><span>घर</span></div>`);
+    box.appendChild(card);
+    const cb = card.querySelector("#checkinBtn");
+    if (cb) cb.onclick = (e) => { e.stopPropagation(); startCheckin(); };
+    if (T.alts) {
+      T.alts.forEach((a, i) => box.appendChild(el("div", "card", `<span class="badge soft">${i === 0 ? "पहला" : "दूसरा"}</span><div class="task-text" style="font-size:18px">${esc(a.text)}</div>`)));
+    }
   }
-  box.appendChild(el("div", "card muted", `👨 ${esc(p.name)} भाई · 🧒 ${esc(p.child_name)} (${esc(p.child_age)}) · ⏰ ${esc(p.nudge_time)}${p.consent ? " · 🔒 प्राइवेट पोटली चालू" : " · पोटली बंद"}`));
+  box.appendChild(el("div", "card muted", `👨 ${esc(p.name)} भाई · 🧒 ${esc(p.child_name)} (${esc(p.child_age)}) · ⏰ ${esc(p.nudge_time)}${p.consent ? " · 🔒 प्राइवेट पोटली" : " · पोटली बंद"}`));
+  tick();
+}
+
+// timers: countdown, the in-between reminder, and the next task
+let remindedCycle = null;
+let rolledCycle = null;
+function tick() {
+  if (!S || !S.onboarded) return;
+  const T = S.today;
+  const now = serverNow();
+  const given = ts(T.given_at), remind = ts(T.remind_at), due = ts(T.due_at);
+  const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  if (T.phase === "checkin" && due) {
+    set("remindClock", now >= remind ? "हो गया ✓" : countdown(remind - now));
+    set("dueClock", countdown(due - now));
+    const bar = document.getElementById("timeBar");
+    if (bar && given) bar.style.width = Math.min(100, ((now - given) / (due - given)) * 100) + "%";
+    if (now >= remind && remindedCycle !== T.cycle && now < due) {
+      remindedCycle = T.cycle;
+      remind_(T.reminder + " अभी " + Math.ceil((due - now) / 3600000) + " घंटे बचे हैं।");
+    }
+  }
+  if (T.phase === "complete" && due) set("lockClock", countdown(due - now));
+  if (due && now >= due && rolledCycle !== T.cycle) {
+    rolledCycle = T.cycle;
+    nextWindow();
+  }
+}
+setInterval(tick, 1000);
+
+function remind_(text) {
+  try { if (window.Notification && Notification.permission === "granted") new Notification("पापा की आवाज़ 🔔", { body: text }); } catch (e) {}
+  if (tab === "today" && !busy) { setChips(S.today.chips); say(text); }
+}
+
+async function nextWindow() {
+  await refresh();
+  if (tab !== "today" || !started) return;
+  handsFree = S.today.phase === "nudge" || S.today.phase === "checkin";
+  setChips(defaultChips());
+  say(S.today.phase === "checkin" ? S.today.checkin_question : S.today.prompt);
 }
 
 async function renderPotli() {
@@ -328,8 +436,9 @@ async function renderPotli() {
       <button class="btn light" id="makeStory">${r.story ? "नई बनाइए" : "कहानी बनाइए"}</button>
     </div>`;
   box.appendChild(story);
-  if (r.story) story.querySelector("#playStory").onclick = () => playStory(r.story);
-  story.querySelector("#makeStory").onclick = async () => {
+  if (r.story) story.querySelector("#playStory").onclick = (e) => { e.stopPropagation(); playStory(r.story); };
+  story.querySelector("#makeStory").onclick = async (e) => {
+    e.stopPropagation();
     say("कहानी बना रहा हूँ…");
     const s = await api("/api/story", {});
     await renderPotli();
@@ -342,7 +451,7 @@ async function renderPotli() {
       : `<div class="muted">हफ़्ते में एक बार, मम्मी बताएँ पापा ने क्या किया।</div>`) +
     `<div class="row"><button class="btn light" id="askMom">मम्मी से पूछिए</button></div>`;
   box.appendChild(mom);
-  mom.querySelector("#askMom").onclick = startMother;
+  mom.querySelector("#askMom").onclick = (e) => { e.stopPropagation(); startMother(); };
 
   if (r.profile && !r.profile.consent) box.appendChild(el("div", "card muted", "आपने पोटली में सेव करने की इजाज़त नहीं दी है, इसलिए यहाँ पल सेव नहीं होते।"));
   const firsts = r.entries.filter((e) => e.first_time).length;
@@ -357,11 +466,8 @@ async function renderPotli() {
         <div class="cap">${esc(e.caption)}</div>
         <div class="words">“${esc(e.text_dev)}”</div>
         <div class="date">${fmtDate(e.d)} · ${esc(e.feeling || "")}</div>
-        ${!e.shared && e.outcome === "did" ? `<div class="row"><button class="btn light share">दोस्तों से शेयर 🤝</button></div>` : e.shared ? `<div class="date">🤝 दोस्तों से शेयर किया</div>` : ""}
       </div>`;
-    c.querySelector(".play").onclick = () => say(`${e.caption}। ${S.profile.name} भाई ने कहा: ${e.text_dev}`);
-    const sh = c.querySelector(".share");
-    if (sh) sh.onclick = () => startShare(e.id);
+    c.querySelector(".play").onclick = (ev) => { ev.stopPropagation(); say(`${e.caption}। ${S.profile.name} भाई ने कहा: ${e.text_dev}`); };
     box.appendChild(c);
   });
 }
@@ -373,25 +479,28 @@ async function playStory(text) {
     if (!text) { const s = await api("/api/story", {}); text = s.story; await renderPotli(); }
   }
   if (tab !== "potli") switchTab("potli", true);
+  handsFree = false;
   say(text, { music: true });
 }
 
-async function renderCircle() {
-  const box = $("#tab-circle");
-  const r = await api("/api/circle");
+async function renderLeaders() {
+  const box = $("#tab-leaders");
+  const r = await api("/api/leaderboard");
   box.innerHTML = "";
-  box.appendChild(el("div", "card muted", "🤝 आप जैसे पापा, आप जैसी कोशिशें। (प्रोटोटाइप में ये नमूना पोस्ट हैं)"));
-  r.notes.forEach((n) => {
-    const c = el("div", "card note");
-    c.innerHTML = `<div class="who">${esc(n.author)} ${n.place ? `<span class="muted">· ${esc(n.place)}</span>` : ""}</div>
-      <div class="text">${esc(n.text)}</div>
-      ${n.own ? `<div class="muted">आपकी बात · 👏 ${n.shabash}</div>` :
-        `<button class="shabash ${n.gave ? "given" : ""}">शाबाश! 👏 ${n.shabash}</button>`}`;
+  box.appendChild(el("div", "card", `<div class="today-title">🏆 इस महीने के सुपर पापा</div><div class="muted">पिछले 30 दिनों में सबसे ज़्यादा काम पूरे करने वाले पापा। (प्रोटोटाइप: बाकी पापा नमूना हैं, आपकी गिनती असली है।)</div>`));
+  const medal = ["🥇", "🥈", "🥉"];
+  r.rows.forEach((x) => {
+    const c = el("div", "card lb-row" + (x.me ? " me" : ""));
+    c.innerHTML = `<div class="rank">${medal[x.rank - 1] || x.rank}</div>
+      <div class="who"><b>${esc(x.name)}</b> ${x.place ? `<span class="muted">· ${esc(x.place)}</span>` : ""}
+        <div class="stats">✅ ${x.tasks} काम पूरे · ⭐ ${x.firsts} पहली बार · 👏 ${x.shabash}</div></div>
+      ${x.me ? "" : `<button class="shabash ${x.gave ? "given" : ""}">शाबाश 👏</button>`}`;
     const b = c.querySelector(".shabash");
-    if (b && !n.gave) b.onclick = async () => {
-      await api(`/api/circle/${n.id}/shabash`, {});
-      say(`आपकी शाबाशी ${n.author} तक पहुँच गई!`);
-      renderCircle();
+    if (b && !x.gave) b.onclick = async (e) => {
+      e.stopPropagation();
+      await api(`/api/leaders/${x.id}/shabash`, {});
+      say(`आपकी शाबाशी ${x.name} तक पहुँच गई!`);
+      renderLeaders();
     };
     box.appendChild(c);
   });
@@ -400,7 +509,7 @@ async function renderCircle() {
 function renderAsk() {
   const box = $("#tab-ask");
   box.innerHTML = "";
-  box.appendChild(el("div", "card muted", "❓ बच्चे से जुड़ा कुछ भी बोलकर पूछिए। सेहत की बात पर हम हमेशा डॉक्टर या आशा दीदी के पास भेजेंगे, दवा की डोज़ कभी नहीं बताएँगे।"));
+  box.appendChild(el("div", "card", `<div class="today-title">🙋 भैया से पूछो</div><div class="muted">बच्चे से जुड़ा कुछ भी बोलकर पूछिए। सेहत की बात पर हम हमेशा डॉक्टर या आशा दीदी के पास भेजेंगे, दवा की डोज़ कभी नहीं बताएँगे।</div>`));
   askLog.forEach((x) => {
     box.appendChild(el("div", "card qa", `<div class="q">🙋 ${esc(x.q)}</div>
       ${x.medical ? `<div class="flag">🩺 सेहत की बात: डॉक्टर/आशा दीदी से मिलें</div>` : ""}
@@ -411,59 +520,70 @@ function renderAsk() {
 
 async function refresh() {
   S = await api("/api/state");
+  clockOffset = ts(S.server_now) - Date.now();
   renderHeader();
   renderToday();
   if (tab === "potli") await renderPotli();
-  if (tab === "circle") await renderCircle();
+  if (tab === "leaders") await renderLeaders();
 }
 
 function switchTab(name, silent) {
   tab = name;
   if (!(flow && name === "potli" && flow.mode.startsWith("mother"))) flow = null;
+  handsFree = name === "today" && (!S.onboarded || S.today.phase === "nudge");
+  stopListening();
+  $("#heard").textContent = "बोलने के लिए 🎙️ दबाइए, या Wispr Flow से बोलिए।";
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + name));
   if (name === "potli") renderPotli();
-  if (name === "circle") renderCircle();
+  if (name === "leaders") renderLeaders();
   if (name === "ask") renderAsk();
-  if (!silent) say(name === "today" ? (S.onboarded ? S.today.prompt : S.prompt) : TAB_INTRO[name]);
   setChips(defaultChips());
-  $("#speech").focus();
+  if (!silent) say(name === "today" ? (S.onboarded ? S.today.prompt : S.prompt) : TAB_INTRO[name]);
 }
 
-document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
+document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); switchTab(b.dataset.tab); }));
 
 $("#demoToggle").onchange = async (e) => {
-  stopSpeaking();
+  stopSpeaking(); stopListening();
   S = await api("/api/demo", { on: e.target.checked });
-  flow = null; fails = {}; askLog = [];
-  $("#heard").classList.add("hidden");
-  renderHeader(); renderToday();
-  switchTab("today", true);
-  say(S.onboarded ? S.today.prompt : S.prompt);
+  flow = null; fails = {}; askLog = []; remindedCycle = null; rolledCycle = null;
+  $("#heard").textContent = "बोलने के लिए 🎙️ दबाइए, या Wispr Flow से बोलिए।";
+  await refresh();
+  switchTab("today");
 };
 
-$("#nextDay").onclick = async () => {
+$("#skip").onclick = async (e) => {
+  e.stopPropagation();
   if (!S.onboarded) return;
-  S = await api("/api/next-day", {});
-  flow = null;
+  const before = S.today;
+  S = await api("/api/skip", {});
+  clockOffset = ts(S.server_now) - Date.now();
+  if (tab !== "today") switchTab("today", true);
   renderHeader(); renderToday();
-  switchTab("today", true);
-  say(S.today.prompt);
+  const T = S.today;
+  if (T.cycle !== before.cycle) { rolledCycle = before.cycle; handsFree = true; setChips(defaultChips()); say(T.prompt); }
+  else if (T.phase === "checkin" && ts(T.remind_at) <= serverNow()) { remindedCycle = T.cycle; handsFree = false; remind_(T.prompt); }
+  else { handsFree = false; say(T.prompt); }
 };
 
 $("#start").onclick = () => {
+  started = true;
   $("#splash").classList.add("hidden");
   if (window.speechSynthesis) speechSynthesis.getVoices();
-  say(S.onboarded ? S.today.prompt : S.prompt);
+  try { if (window.Notification && Notification.permission === "default") Notification.requestPermission(); } catch (e) {}
+  handsFree = !S.onboarded || S.today.phase === "nudge";
   setChips(defaultChips());
-  $("#speech").focus();
+  say(S.onboarded ? S.today.prompt : S.prompt);
 };
 
 (async function init() {
-  S = await api("/api/state");
-  renderHeader();
-  renderToday();
+  await refresh();
   $("#captionText").textContent = S.onboarded ? S.today.prompt : S.prompt;
+  if (S.onboarded) {
+    if (ts(S.today.remind_at) && ts(S.today.remind_at) <= serverNow()) remindedCycle = S.today.cycle;
+    if (ts(S.today.due_at) && ts(S.today.due_at) <= serverNow()) rolledCycle = S.today.cycle;
+  }
   setChips(defaultChips());
   if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
 })();

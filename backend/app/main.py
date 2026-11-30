@@ -1,4 +1,5 @@
-from datetime import timedelta
+import os
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -42,39 +43,80 @@ def onboard_prompt(p):
     )
 
 
-def today_row(p):
-    d = db.today().isoformat()
-    row = db.get_day(d)
-    if not row:
-        row = db.upsert_day(d, task_idx=p["ladder_idx"], easy=p["next_easy"], phase="nudge")
-    return row
+TASK_HOURS = float(os.getenv("TASK_HOURS", "12"))
+REMINDER_HOURS = float(os.getenv("REMINDER_HOURS", str(TASK_HOURS / 2)))
+CHECKIN_CHIPS = ["हो गया ✅", "नहीं हुआ 😕", "कल करूँगा"]
+
+
+def iso(dt):
+    return dt.isoformat() if dt else None
+
+
+def parse(s):
+    return datetime.fromisoformat(s) if s else None
+
+
+def hours_text(delta: timedelta) -> str:
+    mins = max(1, int(delta.total_seconds() // 60))
+    if mins < 60:
+        return f"{mins} मिनट"
+    h = round(mins / 60)
+    return f"{h} घंटे"
+
+
+def greeting() -> str:
+    h = db.now().hour
+    return "सुप्रभात" if h < 12 else ("नमस्ते" if h < 17 else "शुभ संध्या")
+
+
+def cycle_for(p):
+    """The current task window. A new one starts once the last is checked in and its time is up."""
+    c = db.current_cycle()
+    now = db.now()
+    if c is None or (c["phase"] == "complete" and (not c["due_at"] or now >= parse(c["due_at"]))):
+        c = db.new_cycle(task_idx=p["ladder_idx"], easy=p["next_easy"], phase="nudge")
+    return c
+
+
+def start_timer(cid: int, **kw):
+    now = db.now()
+    return db.update_cycle(cid, given_at=iso(now), remind_at=iso(now + timedelta(hours=REMINDER_HOURS)),
+                           due_at=iso(now + timedelta(hours=TASK_HOURS)), **kw)
 
 
 def today_view(p):
-    row = today_row(p)
-    task = render(row["task_idx"], p["child_name"], bool(row["easy"]))
-    alts = None
-    if row["alts"]:
-        alts = [render(int(i), p["child_name"]) for i in row["alts"].split(",")]
+    c = cycle_for(p)
+    task = render(c["task_idx"], p["child_name"], bool(c["easy"]))
+    alts = [render(int(i), p["child_name"]) for i in c["alts"].split(",")] if c["alts"] else None
     name = p["name"]
-    if row["phase"] == "nudge":
-        prompt = f"सुप्रभात {name} भाई! {task['text']}"
+    now, remind, due = db.now(), parse(c["remind_at"]), parse(c["due_at"])
+    reminder = f"{name} भाई, याद है ना? आज का काम: {task['text']}"
+    if c["phase"] == "nudge":
+        prompt = f"{greeting()} {name} भाई! आज का काम: {task['text']}"
         chips = ["ठीक है 👍", "कुछ और 🔄"] if not alts else ["पहला 1️⃣", "दूसरा 2️⃣"]
-    elif row["phase"] == "checkin":
-        prompt = f"{name} भाई, आज का काम कैसा रहा?"
-        chips = ["हो गया ✅", "नहीं हुआ 😕", "कल करूँगा"]
+    elif c["phase"] == "checkin":
+        if due and now >= due:
+            prompt = f"{name} भाई, समय पूरा हुआ! आज का काम कैसा रहा?"
+        elif remind and now >= remind:
+            prompt = f"{reminder} अभी {hours_text(due - now)} बचे हैं। हो जाए तो बताइएगा, कैसा रहा।"
+        else:
+            prompt = f"आज का काम: {task['text']} हो जाए तो बताइएगा, कैसा रहा।"
+        chips = CHECKIN_CHIPS
     else:
-        nxt = render(p["ladder_idx"], p["child_name"], bool(p["next_easy"]))
-        prompt = f"आज के लिए बस इतना। कल का काम: {nxt['text']}"
-        chips = []
-    return {"date": row["d"], "phase": row["phase"], "task": task, "alts": alts,
-            "outcome": row["outcome"], "prompt": prompt, "chips": chips}
+        left = hours_text(due - now) if due else "थोड़ी देर"
+        prompt = f"शाबाश {name} भाई! अगला काम {left} में मिलेगा। तब तक कोई सवाल हो तो 'भैया से पूछो' में पूछिए।"
+        chips = ["भैया से पूछो 🙋"]
+    return {"cycle": c["id"], "phase": c["phase"], "task": task, "alts": alts, "outcome": c["outcome"],
+            "prompt": prompt, "chips": chips, "reminder": reminder,
+            "checkin_question": f"{name} भाई, आज का काम कैसा रहा?",
+            "given_at": c["given_at"], "remind_at": c["remind_at"], "due_at": c["due_at"],
+            "task_hours": TASK_HOURS}
 
 
 def state():
     p = db.profile()
     out = {"status": providers.status(), "demo": db.get_setting("demo", False),
-           "today_date": db.today().isoformat()}
+           "today_date": db.today().isoformat(), "server_now": iso(db.now())}
     if not p or p["stage"] != "done":
         p = p or db.ensure_profile()
         out.update(onboarded=False, prompt=onboard_prompt(p), chips=ONBOARD_CHIPS.get(p["stage"], []),
@@ -121,18 +163,8 @@ async def turn(t: Turn):
         p = db.profile() or {}
         return {"reply": f"आपका संदेश {p.get('name', 'पापा')} भाई तक पहुँचा दिया। शुक्रिया!", "next_mode": "today",
                 "refresh": True}
-    if t.mode == "share_confirm":
-        eid = int((t.extra or {}).get("entry_id", 0))
-        yn = {"yes": "yes", "no": "no"}.get(t.chip or "") or coach.yes_no(t.text)
-        if yn is None:
-            return {"unclear": True, "reply": NOISE, "chips": ["हाँ ✅", "नहीं ❌"]}
-        if yn == "yes":
-            share_entry(eid)
-            return {"reply": "दोस्तों तक पहुँचा दिया। आप जैसे पापा दूसरों का हौसला बनते हैं!", "refresh": True,
-                    "next_mode": "today"}
-        return {"reply": "ठीक है, ये पल सिर्फ़ आपकी पोटली में रहेगा।", "next_mode": "today"}
-    if t.mode == "circle":
-        return circle_turn(t)
+    if t.mode == "leaders":
+        return leaders_turn(t)
     return {"reply": "समझ नहीं आया।", "unclear": True}
 
 
@@ -172,50 +204,50 @@ async def today_turn(t: Turn):
     p = db.profile()
     if not p or p["stage"] != "done":
         return await onboard_turn(t)
-    row = today_row(p)
-    d = row["d"]
+    c = cycle_for(p)
     name, child = p["name"], p["child_name"]
 
-    if row["phase"] == "nudge":
+    if c["phase"] == "nudge":
         if t.chip in ("accept", "more", "pick1", "pick2"):
             intent = t.chip
         elif t.chip in CHIP_OUTCOME:
             intent = "checkin"
         else:
-            intent = await coach.nudge_intent(t.text, bool(row["alts"]))
+            intent = await coach.nudge_intent(t.text, bool(c["alts"]))
         if intent == "unclear":
             return {"unclear": True, "reply": NOISE}
         if intent == "more":
-            alts = alternatives(row["task_idx"])
-            db.upsert_day(d, alts=",".join(map(str, alts)))
+            alts = alternatives(c["task_idx"])
+            db.update_cycle(c["id"], alts=",".join(map(str, alts)))
             a = [render(i, child) for i in alts]
             return {"reply": f"ठीक है! ये दो भी हैं। पहला: {a[0]['text']} दूसरा: {a[1]['text']} कौन सा करेंगे?",
-                    "chips": ["पहला 1️⃣", "दूसरा 2️⃣"], "refresh": True}
+                    "chips": ["पहला 1️⃣", "दूसरा 2️⃣"], "refresh": True, "listen": True}
         if intent in ("pick1", "pick2"):
-            alts = [int(i) for i in (row["alts"] or "").split(",") if i]
+            alts = [int(i) for i in (c["alts"] or "").split(",") if i]
             if not alts:
                 return {"unclear": True, "reply": NOISE}
             chosen = alts[0 if intent == "pick1" else 1]
-            db.upsert_day(d, task_idx=chosen, easy=0, alts=None, phase="checkin")
+            start_timer(c["id"], task_idx=chosen, easy=0, alts=None, phase="checkin")
             task = render(chosen, child)
-            return {"reply": f"बढ़िया चुनाव, {name} भाई! {task['text']} शाम को पूछूँगा, कैसा रहा।",
-                    "chips": ["हो गया ✅", "नहीं हुआ 😕", "कल करूँगा"], "refresh": True}
+            return {"reply": f"बढ़िया चुनाव, {name} भाई! {task['text']} आपके पास {hours_text(timedelta(hours=TASK_HOURS))} हैं। बीच में एक बार याद दिलाऊँगा।",
+                    "chips": CHECKIN_CHIPS, "refresh": True, "listen": False}
         if intent == "accept":
-            db.upsert_day(d, phase="checkin", alts=None)
-            return {"reply": f"पक्का, {name} भाई! {child} के साथ अच्छा वक़्त बिताइए। शाम को पूछूँगा, आज का काम कैसा रहा?",
-                    "chips": ["हो गया ✅", "नहीं हुआ 😕", "कल करूँगा"], "refresh": True}
-        row = db.upsert_day(d, phase="checkin", alts=None)
+            start_timer(c["id"], phase="checkin", alts=None)
+            return {"reply": f"पक्का, {name} भाई! {child} के साथ अच्छा वक़्त बिताइए। आपके पास {hours_text(timedelta(hours=TASK_HOURS))} हैं, बीच में एक बार याद दिलाऊँगा। हो जाए तो बताइएगा, कैसा रहा।",
+                    "chips": CHECKIN_CHIPS, "refresh": True, "listen": False}
+        c = start_timer(c["id"], phase="checkin", alts=None)
 
-    if row["phase"] == "checkin":
+    if c["phase"] == "checkin":
         text = CHIP_OUTCOME.get(t.chip or "", t.text)
-        return await do_checkin(p, row, text)
+        return await do_checkin(p, c, text)
 
-    return {"reply": f"आज का काम हो चुका, {name} भाई। कल सुबह नया काम मिलेगा! कुछ पूछना हो तो 'पूछो' में जाइए।"}
+    v = today_view(p)
+    return {"reply": v["prompt"], "chips": v["chips"], "listen": False}
 
 
-async def do_checkin(p, row, text):
+async def do_checkin(p, c, text):
     child = p["child_name"]
-    idx, was_easy = row["task_idx"], bool(row["easy"])
+    idx, was_easy = c["task_idx"], bool(c["easy"])
     task = render(idx, child, was_easy)
     easier_idx = idx if not was_easy else max(0, idx - 1)
     easier = render(easier_idx, child, True)
@@ -223,30 +255,28 @@ async def do_checkin(p, row, text):
 
     r = await coach.checkin(text, p, task, easier, first_time)
     if r["outcome"] == "unclear":
-        return {"unclear": True, "reply": NOISE}
+        return {"unclear": True, "reply": NOISE, "listen": True}
     outcome = r["outcome"]
-    entry_id = None
-    if outcome in ("did", "struggled"):
-        if p["consent"]:
-            entry_id = db.add_entry(
-                d=row["d"], task_idx=idx, category=task["category"], original=text,
-                text_dev=r["text_dev"], outcome=outcome, feeling=r["feeling"], caption=r["caption"],
-                first_time=1 if first_time else 0,
-            )
+    if outcome in ("did", "struggled") and p["consent"]:
+        db.add_entry(
+            d=db.today().isoformat(), task_idx=idx, category=task["category"], original=text,
+            text_dev=r["text_dev"], outcome=outcome, feeling=r["feeling"], caption=r["caption"],
+            first_time=1 if first_time else 0,
+        )
     if outcome == "did":
         db.update_profile(ladder_idx=min(MAX_IDX, max(p["ladder_idx"], idx + 1)), next_easy=0)
     elif outcome in ("struggled", "didnt"):
         db.update_profile(ladder_idx=easier_idx if was_easy else idx, next_easy=1)
     else:  # later
         db.update_profile(ladder_idx=idx, next_easy=0)
-    db.upsert_day(row["d"], phase="complete", outcome=outcome)
-
-    out = {"reply": r["reply"], "outcome": outcome, "feeling": r["feeling"], "first_time": first_time and outcome in ("did", "struggled"),
-           "text_dev": r["text_dev"], "refresh": True, "chips": []}
-    if entry_id and outcome == "did":
-        out["share_entry"] = entry_id
-        out["chips"] = ["दोस्तों को बताएँ 🤝"]
-    return out
+    if not c["due_at"]:
+        c = start_timer(c["id"])
+    db.update_cycle(c["id"], phase="complete", outcome=outcome)
+    due = parse(c["due_at"])
+    left = hours_text(due - db.now()) if due > db.now() else "थोड़ी देर"
+    return {"reply": f"{r['reply']} अगला काम {left} में मिलेगा।", "outcome": outcome, "feeling": r["feeling"],
+            "first_time": first_time and outcome in ("did", "struggled"), "text_dev": r["text_dev"],
+            "refresh": True, "chips": ["भैया से पूछो 🙋"], "listen": False}
 
 
 async def ask_turn(t: Turn):
@@ -257,33 +287,42 @@ async def ask_turn(t: Turn):
     return {"reply": r["answer"], "medical": r.get("medical", False), "distress": r.get("distress", False)}
 
 
-def circle_turn(t: Turn):
+def my_score(p):
+    since = (db.today() - timedelta(days=29)).isoformat()
+    es = [e for e in db.entries(since) if e["outcome"] in ("did", "struggled")]
+    return len(es), sum(1 for e in es if e["first_time"])
+
+
+def leaderboard_rows():
+    rows = [dict(r, me=False) for r in db.leaders()]
+    p = db.profile()
+    if p and p.get("stage") == "done":
+        tasks, firsts = my_score(p)
+        rows.append({"id": 0, "name": f"{p['name']} भाई (आप)", "place": "", "tasks": tasks, "firsts": firsts,
+                     "shabash": db.get_setting("my_shabash", 0), "gave": 1, "me": True})
+    rows.sort(key=lambda r: (-r["tasks"], not r["me"]))
+    for i, r in enumerate(rows):
+        r["rank"] = i + 1
+    return rows
+
+
+def leaders_turn(t: Turn):
     norm = coach.norm(t.text)
+    rows = leaderboard_rows()
     if t.chip == "shabash" or any(w in norm for w in ["शाबाश", "shabash", "शाबास", "sabash", "वाह", "wah"]):
-        notes = [n for n in db.circle_notes() if not n["gave"] and not n["own"]]
-        target = None
-        for n in notes:
-            first = n["author"].split()[0]
-            if first in t.text or first.lower() in norm:
-                target = n
-                break
-        target = target or (notes[0] if notes else None)
+        cands = [r for r in rows if not r["me"] and not r["gave"]]
+        target = next((r for r in cands if r["name"].split()[0] in t.text), None) or (cands[0] if cands else None)
         if not target:
             return {"reply": "आपने सबको शाबाशी दे दी है। वाह!"}
-        db.give_shabash(target["id"])
-        return {"reply": f"आपकी शाबाशी {target['author']} तक पहुँच गई!", "refresh": True}
+        db.give_leader_shabash(target["id"])
+        return {"reply": f"आपकी शाबाशी {target['name']} तक पहुँच गई!", "refresh": True}
+    if any(w in norm for w in ["नंबर", "रैंक", "कौन से", "number", "rank", "kaun se"]):
+        me = next((r for r in rows if r["me"]), None)
+        if me:
+            return {"reply": f"आप {me['rank']} नंबर पर हैं, इस महीने {me['tasks']} काम पूरे किए। अगला कदम, अगला काम!"}
     if coach.is_noise(t.text):
         return {"unclear": True, "reply": NOISE}
-    return {"reply": "किसी पापा को हौसला देना हो तो बस 'शाबाश' बोलिए।"}
-
-
-def share_entry(eid: int):
-    e = db.get_entry(eid)
-    p = db.profile()
-    if not e or e["shared"]:
-        return
-    db.add_circle(f"{p['name']} भाई (आप)", "", e["text_dev"])
-    db.mark_shared(eid)
+    return {"reply": "किसी पापा को हौसला देना हो तो 'शाबाश' बोलिए। अपना नंबर जानना हो तो पूछिए, 'मेरा नंबर क्या है?'"}
 
 
 class TTS(BaseModel):
@@ -319,20 +358,31 @@ async def make_story():
     return {"story": text}
 
 
-@app.get("/api/circle")
-def circle():
-    return {"notes": db.circle_notes()}
+@app.get("/api/leaderboard")
+def leaderboard():
+    return {"rows": leaderboard_rows()}
 
 
-@app.post("/api/circle/{cid}/shabash")
-def shabash(cid: int):
-    db.give_shabash(cid)
+@app.post("/api/leaders/{lid}/shabash")
+def leader_shabash(lid: int):
+    db.give_leader_shabash(lid)
     return {"ok": True}
 
 
-@app.post("/api/next-day")
-def next_day():
-    db.set_setting("day_offset", db.get_setting("day_offset", 0) + 1)
+@app.post("/api/skip")
+def skip():
+    """Demo only: move the clock to the next event (reminder, then next task)."""
+    c = db.current_cycle()
+    now = db.now()
+    target = None
+    if c:
+        for key in ("remind_at", "due_at"):
+            t = parse(c[key])
+            if t and t > now and not (key == "remind_at" and c["phase"] == "complete"):
+                target = t
+                break
+    if target:
+        db.set_setting("time_offset", db.get_setting("time_offset", 0) + int((target - now).total_seconds()) + 1)
     return state()
 
 

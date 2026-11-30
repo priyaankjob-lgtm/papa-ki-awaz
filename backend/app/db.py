@@ -1,9 +1,10 @@
 import json
 import os
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 DB_PATH = os.getenv("DB_PATH", "/data/papa.db")
+TZ_OFFSET_MIN = int(os.getenv("TZ_OFFSET_MIN", "330"))  # India Standard Time
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -30,6 +31,15 @@ CREATE TABLE IF NOT EXISTS mother (
   id INTEGER PRIMARY KEY AUTOINCREMENT, d TEXT, did_text TEXT, message TEXT
 );
 CREATE TABLE IF NOT EXISTS story (week TEXT PRIMARY KEY, text TEXT);
+CREATE TABLE IF NOT EXISTS cycle (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task_idx INTEGER, easy INTEGER DEFAULT 0,
+  phase TEXT DEFAULT 'nudge', outcome TEXT, alts TEXT,
+  given_at TEXT, remind_at TEXT, due_at TEXT
+);
+CREATE TABLE IF NOT EXISTS leaders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, place TEXT, tasks INTEGER,
+  firsts INTEGER DEFAULT 0, shabash INTEGER DEFAULT 0, gave INTEGER DEFAULT 0
+);
 """
 
 
@@ -45,6 +55,8 @@ def init():
         c.executescript(SCHEMA)
     if not circle_notes():
         seed_circle()
+    if not leaders():
+        seed_leaders()
 
 
 def get_setting(key, default=None):
@@ -58,8 +70,14 @@ def set_setting(key, value):
         c.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
 
 
+def now() -> datetime:
+    """Server clock plus a demo offset (the demo's "समय आगे" button moves it forward)."""
+    local = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=TZ_OFFSET_MIN)
+    return local.replace(microsecond=0) + timedelta(seconds=get_setting("time_offset", 0))
+
+
 def today() -> date:
-    return date.today() + timedelta(days=get_setting("day_offset", 0))
+    return now().date()
 
 
 # ---------- profile ----------
@@ -199,8 +217,58 @@ def set_story(week: str, text: str):
         c.execute("INSERT OR REPLACE INTO story VALUES (?,?)", (week, text))
 
 
+# ---------- task cycles (one task window at a time) ----------
+def current_cycle():
+    with conn() as c:
+        r = c.execute("SELECT * FROM cycle ORDER BY id DESC LIMIT 1").fetchone()
+    return dict(r) if r else None
+
+
+def new_cycle(**kw) -> dict:
+    cols = ", ".join(kw)
+    q = ", ".join("?" for _ in kw)
+    with conn() as c:
+        cur = c.execute(f"INSERT INTO cycle ({cols}) VALUES ({q})", tuple(kw.values()))
+        cid = cur.lastrowid
+    return update_cycle(cid)
+
+
+def update_cycle(cid: int, **kw) -> dict:
+    with conn() as c:
+        if kw:
+            cols = ", ".join(f"{k}=?" for k in kw)
+            c.execute(f"UPDATE cycle SET {cols} WHERE id=?", (*kw.values(), cid))
+        return dict(c.execute("SELECT * FROM cycle WHERE id=?", (cid,)).fetchone())
+
+
+# ---------- leaderboard ----------
+SEED_LEADERS = [
+    ("मनोज भाई", "पटना", 27, 5), ("विकास भाई", "इंदौर", 24, 5), ("राजू भाई", "जयपुर", 21, 4),
+    ("असलम भाई", "भोपाल", 18, 4), ("सुरेश भाई", "कानपुर", 15, 3), ("इमरान भाई", "लखनऊ", 11, 3),
+    ("दिनेश भाई", "आगरा", 8, 2), ("गुरप्रीत भाई", "लुधियाना", 5, 1),
+]
+
+
+def seed_leaders():
+    with conn() as c:
+        for n, p, t, f in SEED_LEADERS:
+            c.execute("INSERT INTO leaders (name, place, tasks, firsts, shabash) VALUES (?,?,?,?,?)",
+                      (n, p, t, f, t // 2))
+
+
+def leaders():
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM leaders ORDER BY tasks DESC")]
+
+
+def give_leader_shabash(lid: int):
+    with conn() as c:
+        c.execute("UPDATE leaders SET shabash=shabash+1, gave=1 WHERE id=? AND gave=0", (lid,))
+
+
 def wipe():
     with conn() as c:
-        for t in ["settings", "profile", "day", "entries", "circle", "mother", "story"]:
+        for t in ["settings", "profile", "day", "entries", "circle", "mother", "story", "cycle", "leaders"]:
             c.execute(f"DELETE FROM {t}")
     seed_circle()
+    seed_leaders()

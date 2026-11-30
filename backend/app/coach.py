@@ -308,7 +308,8 @@ async def checkin(text: str, p: dict, task: dict, easier: dict, first_time_if_do
         f"पापा: {name}। बच्चा: {child} ({p['child_age']})।\n"
         f"आज का काम था: \"{task['text']}\" (श्रेणी: {task['category']})।\n"
         f"शाम को पूछा 'आज का काम कैसा रहा?' पापा ने कहा: \"{text}\"\n"
-        f"अगर काम हुआ तो ये {child} के साथ इस श्रेणी में {'पहली बार' if first_time_if_done else 'पहली बार नहीं'} है।\n"
+        + (f"अगर काम हुआ तो ये {child} के साथ इस तरह का काम पहली बार है, तो 'पहली बार' ज़रूर कहो।\n" if first_time_if_done
+           else "ये पहली बार नहीं है, इसलिए 'पहली बार' या 'पहला' मत कहो।\n") +
         f"कल का आसान काम (अगर struggled/didnt): \"{easier['text']}\"। टिप: \"{task['tip']}\"\n\n"
         "1) outcome चुनो: did (कर लिया), struggled (किया पर मुश्किल हुई), didnt (नहीं हुआ), "
         "later (कल करेगा), unclear (transcript बेमतलब / शोर / बहुत छोटा, अंदाज़ा मत लगाओ)।\n"
