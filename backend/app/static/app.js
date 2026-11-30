@@ -21,6 +21,12 @@ let lastText = "";
 let handsFree = false;   // keep listening after each reply
 let clockOffset = 0;     // server clock - browser clock (ms)
 let started = false;
+// Wispr mode: only Wispr Flow types into the hidden box; the browser mic stays off.
+// On by default on computers (no touch screen), off on phones.
+let wisprMode = (() => {
+  try { const v = localStorage.getItem("wisprMode"); if (v !== null) return v === "1"; } catch (e) {}
+  return !("ontouchstart" in window);
+})();
 
 const CHIP_CODES = {
   "हो गया ✅": "did", "नहीं हुआ 😕": "didnt", "कल करूँगा": "later",
@@ -160,6 +166,7 @@ let silentTries = 0;
 function focusBox() { if (started) $("#speech").focus({ preventScroll: true }); }
 
 function startListening() {
+  if (wisprMode) { setIndicator("listening", "Wispr Flow से बोलिए…"); focusBox(); return; }
   if (!SR || rec || busy) { setIndicator("listening", SR ? undefined : "बोलिए (Wispr Flow से)"); focusBox(); return; }
   rec = new SR();
   rec.lang = "hi-IN";
@@ -211,6 +218,7 @@ $("#speech").addEventListener("keydown", (e) => {
 });
 $("#mic").onclick = (e) => {
   e.stopPropagation();
+  if (wisprMode) { focusBox(); setIndicator("listening", "Wispr Flow का hotkey दबाकर बोलिए…"); return; }
   if (rec) { handsFree = false; stopListening(); setIndicator("idle"); return; }
   stopSpeaking();
   silentTries = 0;
@@ -574,6 +582,16 @@ function switchTab(name, silent) {
 }
 
 document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); switchTab(b.dataset.tab); }));
+
+$("#wisprToggle").checked = wisprMode;
+$("#wisprToggle").onchange = (e) => {
+  wisprMode = e.target.checked;
+  try { localStorage.setItem("wisprMode", wisprMode ? "1" : "0"); } catch (err) {}
+  stopListening();
+  $("#heard").textContent = wisprMode ? "Wispr Flow का hotkey दबाकर बोलिए।" : "बोलने के लिए 🎙️ दबाइए।";
+  setIndicator(wisprMode ? "listening" : "idle", wisprMode ? "Wispr Flow से बोलिए…" : undefined);
+  focusBox();
+};
 
 $("#demoToggle").onchange = async (e) => {
   stopSpeaking(); stopListening();
