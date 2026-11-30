@@ -177,8 +177,12 @@ async def extract(field: str, text: str) -> dict:
         "name": "पापा का नाम। Roman में हो तो देवनागरी में लिखो (Ramesh -> रमेश)।",
         "child_name": "बच्चे का नाम। Roman में हो तो देवनागरी में लिखो।",
         "child_age": "बच्चे की उम्र, देवनागरी में, जैसे 'तीन साल', 'आठ महीने', 'डेढ़ साल'।",
-        "nudge_time": "सुबह का संदेश सुनने का समय, जैसे 'सुबह 8 बजे'।",
+        "nudge_time": "रोज़ बात करने का समय, सुबह, दोपहर, शाम या रात कोई भी, जैसे 'सुबह 8 बजे' या 'शाम 7 बजे'।",
     }
+    if field in ("child_age", "nudge_time"):
+        r = _rules_extract(field, text)
+        if not r.get("unclear"):
+            return r
     j = await providers.chat_json(
         PERSONA,
         f'पापा ने कहा: "{text}"\nइसमें से निकालो: {hints[field]}\n'
@@ -187,7 +191,10 @@ async def extract(field: str, text: str) -> dict:
     if j and (j.get("value") or j.get("unclear")):
         return {"value": j.get("value"), "unclear": bool(j.get("unclear")) or not j.get("value")}
 
-    # rules
+    return _rules_extract(field, text)
+
+
+def _rules_extract(field: str, text: str) -> dict:
     t = norm(text)
     if field in ("name", "child_name"):
         v = rule_name(text)

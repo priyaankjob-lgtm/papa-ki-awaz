@@ -30,11 +30,13 @@ ONBOARD_PROMPTS = {
     "name": "नमस्ते! मैं हूँ पापा की आवाज़। आपका नाम क्या है?",
     "child_name": "{name} भाई, बहुत बढ़िया! आपके बच्चे का नाम क्या है?",
     "child_age": "वाह, {child}! प्यारा नाम है। {child} की उम्र कितनी है?",
-    "nudge_time": "रोज़ सुबह मैं एक छोटा सा काम सुनाऊँगा। किस समय सुनना पसंद करेंगे? जैसे, सुबह 8 बजे।",
+    "nudge_time": "रोज़ मैं एक छोटा सा काम सुनाऊँगा। किस समय सुनना पसंद करेंगे? जैसे, सुबह 8 बजे या शाम 7 बजे।",
     "confirm": "तो आप {name} हैं, और {child} की उम्र {age} है। रोज़ {time} बात करेंगे। सही है?",
     "consent": "एक बात और। आपकी बातें आपकी पोटली में, सिर्फ़ आपके लिए, प्राइवेट सेव करूँ?",
 }
-ONBOARD_CHIPS = {"confirm": ["हाँ ✅", "नहीं ❌"], "consent": ["हाँ ✅", "नहीं ❌"]}
+ONBOARD_CHIPS = {"confirm": ["हाँ ✅", "नहीं ❌"], "consent": ["हाँ ✅", "नहीं ❌"],
+                 "child_age": ["1 साल", "2 साल", "3 साल", "4 साल", "5 साल"],
+                 "nudge_time": ["सुबह 8 बजे", "शाम 7 बजे", "रात 9 बजे"]}
 
 
 def onboard_prompt(p):
@@ -176,7 +178,7 @@ async def onboard_turn(t: Turn):
     if stage in ("name", "child_name", "child_age", "nudge_time"):
         r = await coach.extract(stage, t.text)
         if r.get("unclear"):
-            return {"unclear": True, "reply": NOISE}
+            return {"unclear": True, "reply": NOISE, "chips": ONBOARD_CHIPS.get(stage, [])}
         p = db.update_profile(**{stage: r["value"]}, stage={
             "name": "child_name", "child_name": "child_age", "child_age": "nudge_time",
             "nudge_time": "confirm"}[stage])
