@@ -202,7 +202,7 @@ async def today_turn(t: Turn):
                     "chips": ["हो गया ✅", "नहीं हुआ 😕", "कल करूँगा"], "refresh": True}
         if intent == "accept":
             db.upsert_day(d, phase="checkin", alts=None)
-            return {"reply": f"पक्का, {name} भाई! {child} के साथ मज़ा कीजिए। शाम को पूछूँगा, आज का काम कैसा रहा?",
+            return {"reply": f"पक्का, {name} भाई! {child} के साथ अच्छा वक़्त बिताइए। शाम को पूछूँगा, आज का काम कैसा रहा?",
                     "chips": ["हो गया ✅", "नहीं हुआ 😕", "कल करूँगा"], "refresh": True}
         row = db.upsert_day(d, phase="checkin", alts=None)
 
