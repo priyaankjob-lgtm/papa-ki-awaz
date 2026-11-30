@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>पापा की आवाज़</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">
+      <div class="logo">👨‍👧</div>
+      <div>
+        <h1>पापा की आवाज़</h1>
+        <div id="statusPill" class="pill"></div>
+      </div>
+    </div>
+    <div class="head-actions">
+      <label class="switch" title="डेमो: रमेश और रिया">
+        <input type="checkbox" id="demoToggle" />
+        <span>डेमो</span>
+      </label>
+      <button id="nextDay" class="ghost small" title="डेमो के लिए: अगला दिन">अगला दिन ⏭</button>
+    </div>
+  </header>
+
+  <!-- the one main voice screen -->
+  <section id="voice">
+    <div id="caption" class="caption">
+      <button id="replay" class="replay" aria-label="फिर से सुनिए">🔊</button>
+      <p id="captionText">…</p>
+    </div>
+    <div id="indicator" class="indicator idle"><span class="dot"></span><span id="indicatorText">बोलिए, मैं सुन रहा हूँ</span></div>
+    <div id="heard" class="heard hidden"></div>
+    <div class="input-row">
+      <textarea id="speech" rows="2" placeholder="बोलिए…" autocomplete="off" autofocus></textarea>
+      <button id="mic" class="mic" aria-label="माइक">🎙️</button>
+    </div>
+    <div class="hint">Wispr Flow से बोलिए, रुकने के 1.5 सेकंड बाद अपने आप भेज दूँगा।</div>
+    <div id="chips" class="chips"></div>
+  </section>
+
+  <main>
+    <section id="tab-today" class="tab active"></section>
+    <section id="tab-potli" class="tab"></section>
+    <section id="tab-circle" class="tab"></section>
+    <section id="tab-ask" class="tab"></section>
+  </main>
+
+  <nav id="tabs">
+    <button data-tab="today" class="active"><span>☀️</span>आज</button>
+    <button data-tab="potli"><span>👝</span>पोटली</button>
+    <button data-tab="circle"><span>🤝</span>दोस्त</button>
+    <button data-tab="ask"><span>❓</span>पूछो</button>
+  </nav>
+</div>
+
+<div id="splash">
+  <div class="splash-card">
+    <div class="big-logo">👨‍👧</div>
+    <h2>पापा की आवाज़</h2>
+    <p>हर दिन एक छोटा काम, बच्चे के साथ।<br/>सब कुछ बोलकर।</p>
+    <button id="start" class="primary big">शुरू करें ▶</button>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

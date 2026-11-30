@@ -1,0 +1,206 @@
+import json
+import os
+import sqlite3
+from datetime import date, timedelta
+
+DB_PATH = os.getenv("DB_PATH", "/data/papa.db")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS profile (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  name TEXT, child_name TEXT, child_age TEXT, nudge_time TEXT,
+  consent INTEGER DEFAULT 0, stage TEXT DEFAULT 'name',
+  ladder_idx INTEGER DEFAULT 0, next_easy INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS day (
+  d TEXT PRIMARY KEY, task_idx INTEGER, easy INTEGER DEFAULT 0,
+  phase TEXT DEFAULT 'nudge', outcome TEXT, alts TEXT
+);
+CREATE TABLE IF NOT EXISTS entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, d TEXT, task_idx INTEGER, category TEXT,
+  original TEXT, text_dev TEXT, outcome TEXT, feeling TEXT, caption TEXT,
+  first_time INTEGER DEFAULT 0, shared INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS circle (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, author TEXT, place TEXT, text TEXT,
+  shabash INTEGER DEFAULT 0, gave INTEGER DEFAULT 0, own INTEGER DEFAULT 0, d TEXT
+);
+CREATE TABLE IF NOT EXISTS mother (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, d TEXT, did_text TEXT, message TEXT
+);
+CREATE TABLE IF NOT EXISTS story (week TEXT PRIMARY KEY, text TEXT);
+"""
+
+
+def conn() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    c = sqlite3.connect(DB_PATH)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def init():
+    with conn() as c:
+        c.executescript(SCHEMA)
+    if not circle_notes():
+        seed_circle()
+
+
+def get_setting(key, default=None):
+    with conn() as c:
+        r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return json.loads(r["value"]) if r else default
+
+
+def set_setting(key, value):
+    with conn() as c:
+        c.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
+
+
+def today() -> date:
+    return date.today() + timedelta(days=get_setting("day_offset", 0))
+
+
+# ---------- profile ----------
+def profile():
+    with conn() as c:
+        r = c.execute("SELECT * FROM profile WHERE id=1").fetchone()
+    return dict(r) if r else None
+
+
+def ensure_profile():
+    with conn() as c:
+        c.execute("INSERT OR IGNORE INTO profile (id) VALUES (1)")
+    return profile()
+
+
+def update_profile(**kw):
+    ensure_profile()
+    cols = ", ".join(f"{k}=?" for k in kw)
+    with conn() as c:
+        c.execute(f"UPDATE profile SET {cols} WHERE id=1", tuple(kw.values()))
+    return profile()
+
+
+# ---------- day ----------
+def get_day(d: str):
+    with conn() as c:
+        r = c.execute("SELECT * FROM day WHERE d=?", (d,)).fetchone()
+    return dict(r) if r else None
+
+
+def upsert_day(d: str, **kw):
+    with conn() as c:
+        c.execute("INSERT OR IGNORE INTO day (d) VALUES (?)", (d,))
+        if kw:
+            cols = ", ".join(f"{k}=?" for k in kw)
+            c.execute(f"UPDATE day SET {cols} WHERE d=?", (*kw.values(), d))
+    return get_day(d)
+
+
+# ---------- entries (पोटली) ----------
+def add_entry(**kw) -> int:
+    cols = ", ".join(kw)
+    q = ", ".join("?" for _ in kw)
+    with conn() as c:
+        cur = c.execute(f"INSERT INTO entries ({cols}) VALUES ({q})", tuple(kw.values()))
+        return cur.lastrowid
+
+
+def entries(since: str | None = None):
+    with conn() as c:
+        if since:
+            rows = c.execute("SELECT * FROM entries WHERE d>=? ORDER BY d DESC, id DESC", (since,))
+        else:
+            rows = c.execute("SELECT * FROM entries ORDER BY d DESC, id DESC")
+        return [dict(r) for r in rows]
+
+
+def category_done_before(category: str) -> bool:
+    with conn() as c:
+        r = c.execute(
+            "SELECT 1 FROM entries WHERE category=? AND outcome IN ('did','struggled') LIMIT 1",
+            (category,),
+        ).fetchone()
+    return bool(r)
+
+
+def get_entry(eid: int):
+    with conn() as c:
+        r = c.execute("SELECT * FROM entries WHERE id=?", (eid,)).fetchone()
+    return dict(r) if r else None
+
+
+def mark_shared(eid: int):
+    with conn() as c:
+        c.execute("UPDATE entries SET shared=1 WHERE id=?", (eid,))
+
+
+# ---------- circle (दोस्त) ----------
+SEED_CIRCLE = [
+    ("सुरेश भाई", "कानपुर", "आज पहली बार बेटे को नहलाया। साबुन आँख में गया, दोनों रोए, फिर दोनों हँसे।", 12),
+    ("इमरान भाई", "लखनऊ", "ड्यूटी से लौटकर गुड़िया को दाल-चावल खिलाया। आधा मेरी शर्ट पर था, पर मज़ा आया।", 9),
+    ("राजू भाई", "जयपुर", "बेटी को लोरी सुनाई। मेरी आवाज़ बेसुरी है, फिर भी वो सो गई!", 15),
+    ("मनोज भाई", "पटना", "पहले लगता था ये औरतों का काम है। अब शाम को बेटे के खिलौने हम दोनों मिलकर समेटते हैं।", 21),
+    ("विकास भाई", "इंदौर", "रात को बच्चा उठा तो इस बार मैं उठा। पत्नी ने सुबह चाय बनाकर दी, बोली थैंक यू।", 18),
+    ("असलम भाई", "भोपाल", "ऑटो चलाता हूँ, टाइम कम मिलता है। पर रोज़ 5 मिनट बेटी के साथ छुपन-छुपाई पक्का।", 11),
+    ("दिनेश भाई", "आगरा", "बेटे के साथ पहली बार रोटी बनाई। गोल नहीं बनी, नक्शा बन गया, पर उसने पूरी खाई।", 14),
+]
+
+
+def seed_circle():
+    with conn() as c:
+        for a, p, t, s in SEED_CIRCLE:
+            c.execute("INSERT INTO circle (author, place, text, shabash) VALUES (?,?,?,?)", (a, p, t, s))
+
+
+def circle_notes():
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM circle ORDER BY own DESC, id DESC")]
+
+
+def give_shabash(cid: int):
+    with conn() as c:
+        c.execute("UPDATE circle SET shabash=shabash+1, gave=1 WHERE id=? AND gave=0", (cid,))
+
+
+def add_circle(author, place, text):
+    with conn() as c:
+        c.execute(
+            "INSERT INTO circle (author, place, text, own, d) VALUES (?,?,?,1,?)",
+            (author, place, text, today().isoformat()),
+        )
+
+
+# ---------- mother ----------
+def add_mother(did_text, message):
+    with conn() as c:
+        c.execute(
+            "INSERT INTO mother (d, did_text, message) VALUES (?,?,?)",
+            (today().isoformat(), did_text, message),
+        )
+
+
+def mother_notes():
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM mother ORDER BY id DESC")]
+
+
+# ---------- story ----------
+def get_story(week: str):
+    with conn() as c:
+        r = c.execute("SELECT text FROM story WHERE week=?", (week,)).fetchone()
+    return r["text"] if r else None
+
+
+def set_story(week: str, text: str):
+    with conn() as c:
+        c.execute("INSERT OR REPLACE INTO story VALUES (?,?)", (week, text))
+
+
+def wipe():
+    with conn() as c:
+        for t in ["settings", "profile", "day", "entries", "circle", "mother", "story"]:
+            c.execute(f"DELETE FROM {t}")
+    seed_circle()
