@@ -63,16 +63,16 @@ Voice order: ElevenLabs → Sarvam → OpenAI → browser `speechSynthesis` (hi-
 4. **🙋 भैया से पूछो (Ask):** short spoken answers to everyday questions. Medical questions are always sent to a doctor or ASHA worker, and medicine doses are never given. If he sounds distressed, the coach responds with care and suggests talking to someone he trusts (Tele-MANAS 14416).
 5. **👝 पोटली (Diary):** saved moments with date, Hindi caption, his own words, a ▶ play button, and highlighted "पहली बार" moments.
 6. **इस हफ़्ते की कहानी:** a ~60-second spoken story built only from the week's real check-ins (and the mother's note), with soft background music (Web Audio) and a **WhatsApp share** button.
-7. **🏆 लीडरबोर्ड:** fathers ranked by care tasks completed in the last 30 days, with "पहली बार" counts. He can say or tap "शाबाश!" for others, or ask "मेरा नंबर क्या है?". His own count is real; the other fathers are seeded samples in this prototype.
+7. **🎁 इनाम (Rewards):** rewards for finishing tasks (1, 5, 10, 20 tasks) and for regular use (3-day and 7-day streaks). They are things for father and child, never cash: a lullaby with the child's name, a papa certificate to share on WhatsApp, a personal story, a bonus game ("पापा कहें"), a "हफ़्ते का हीरो" card. A new reward is announced by voice right after the check-in that unlocks it. Ask "मेरा अगला इनाम क्या है?" any time.
 8. **Mother check-in (weekly, optional):** "इस हफ़्ते पापा ने क्या-क्या किया?" then a short appreciation message for him, which appears in पोटली and the Sunday story.
 9. **Demo toggle:** preloads रमेश and रिया (3 years) with two weeks of check-ins, four "पहली बार" moments, a mother's note and a ready Sunday story. **समय आगे ⏩** jumps the clock to the reminder, then to the next task, so judges see the whole loop in 2 minutes.
 
 ### Coach persona
-A warm, gently funny "बड़े भाई". Simple spoken Hindi in Devanagari, always uses the father's and child's names, praises identity ("आप वो पापा हैं जो कोशिश करते हैं।"). The leaderboard counts care tasks done, not money or prizes. Tasks are framed as fun with the child, never as "helping the wife". Task wording is gender-neutral so it works for a son or a daughter.
+A warm, gently funny "बड़े भाई". Simple spoken Hindi in Devanagari, always uses the father's and child's names, praises identity ("आप वो पापा हैं जो कोशिश करते हैं।"). Rewards are moments with the child (a lullaby, a story, a certificate), not money or points. Tasks are framed as fun with the child, never as "helping the wife". Task wording is gender-neutral so it works for a son or a daughter.
 
 ### Prototype limits (honest list)
 - It is a mobile-first **web app**. The reminder and next-task nudges play while the app is open (and as browser notifications). Pushing them to a closed phone as WhatsApp voice notes is on the roadmap.
-- Other fathers on the leaderboard are seeded samples. There is no multi-user backend yet (single family per install).
+- There is no multi-user backend yet (single family per install).
 - Without an LLM key, understanding uses keyword rules, so accents and unusual phrasing are handled much better with a key.
 
 ---
@@ -85,12 +85,13 @@ Browser (mobile web, Devanagari UI)
   └─ ◄── reply text ──► POST /api/tts ──► ElevenLabs / Sarvam / OpenAI ──► audio  (fallback: browser hi-IN voice)
 
 FastAPI (backend/app)
-  ├─ main.py        API + onboarding / timed task / ask / leaderboard / mother flows
+  ├─ main.py        API + onboarding / timed task / ask / rewards / mother flows
   ├─ coach.py       LLM prompts (persona, safety) + rule-based fallback, noise detection, Roman→Devanagari
   ├─ curriculum.py  25-task ladder with easier versions and tips
   ├─ providers.py   Claude / OpenAI-compatible LLM, ElevenLabs / Sarvam / OpenAI TTS
+  ├─ rewards.py     task + streak rewards (lullaby, certificate, story, game, hero card)
   ├─ demo.py        रमेश + रिया demo data
-  └─ db.py          SQLite (profile, task windows, पोटली entries, leaderboard, mother notes, stories)
+  └─ db.py          SQLite (profile, task windows, पोटली entries, mother notes, stories)
 ```
 
 Downstream dependencies: **Wispr Flow** (speech input), **Anthropic Claude** (understanding and replies), **ElevenLabs** (Hindi voice), browser Web Speech API (fallback STT/TTS).
@@ -100,11 +101,11 @@ Downstream dependencies: **Wispr Flow** (speech input), **Anthropic Claude** (un
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/state` | Profile, onboarding stage, today's task and phase |
-| POST | `/api/turn` | One spoken turn: `{mode, text, chip?, extra?}` with mode `onboard`, `today`, `ask`, `leaders`, `mother_did`, `mother_msg` |
+| POST | `/api/turn` | One spoken turn: `{mode, text, chip?, extra?}` with mode `onboard`, `today`, `ask`, `rewards`, `mother_did`, `mother_msg` |
 | POST | `/api/tts` | `{text}` → base64 audio (or null for browser voice) |
 | GET | `/api/potli` | Diary entries, this week's story, mother notes |
 | POST | `/api/story` | Build this week's story from real check-ins |
-| GET / POST | `/api/leaderboard`, `/api/leaders/{id}/shabash` | Leaderboard |
+| GET | `/api/rewards` | Task and streak rewards, unlocked content |
 | POST | `/api/demo`, `/api/skip` | Demo toggle, jump the clock to the next reminder / task |
 
 ## Built with Wispr Flow

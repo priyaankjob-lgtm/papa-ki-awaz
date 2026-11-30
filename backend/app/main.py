@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import coach, db, providers
+from . import coach, db, providers, rewards
 from .curriculum import MAX_IDX, alternatives, render
 
 app = FastAPI(title="Papa Ki Awaz")
@@ -165,6 +165,8 @@ async def turn(t: Turn):
                 "refresh": True}
     if t.mode == "leaders":
         return leaders_turn(t)
+    if t.mode == "rewards":
+        return rewards_turn(t)
     return {"reply": "समझ नहीं आया।", "unclear": True}
 
 
@@ -257,6 +259,7 @@ async def do_checkin(p, c, text):
     if r["outcome"] == "unclear":
         return {"unclear": True, "reply": NOISE, "listen": True}
     outcome = r["outcome"]
+    before = rewards.unlocked_ids()
     if outcome in ("did", "struggled") and p["consent"]:
         db.add_entry(
             d=db.today().isoformat(), task_idx=idx, category=task["category"], original=text,
@@ -274,9 +277,13 @@ async def do_checkin(p, c, text):
     db.update_cycle(c["id"], phase="complete", outcome=outcome)
     due = parse(c["due_at"])
     left = hours_text(due - db.now()) if due > db.now() else "थोड़ी देर"
-    return {"reply": f"{r['reply']} अगला काम {left} में मिलेगा।", "outcome": outcome, "feeling": r["feeling"],
+    rewards.remember_streaks()
+    new = [x for x in rewards.rewards_view()["rewards"] if x["unlocked"] and x["id"] not in before]
+    gift = "".join(f" 🎁 नया इनाम खुला: {x['title']}! {x['unlocks']}।" for x in new)
+    chips = (["इनाम देखें 🎁"] if new else []) + ["भैया से पूछो 🙋"]
+    return {"reply": f"{r['reply']}{gift} अगला काम {left} में मिलेगा।", "outcome": outcome, "feeling": r["feeling"],
             "first_time": first_time and outcome in ("did", "struggled"), "text_dev": r["text_dev"],
-            "refresh": True, "chips": ["भैया से पूछो 🙋"], "listen": False}
+            "new_rewards": [x["id"] for x in new], "refresh": True, "chips": chips, "listen": False}
 
 
 async def ask_turn(t: Turn):
@@ -356,6 +363,26 @@ async def make_story():
     text = await coach.weekly_story(p, db.entries(since), db.mother_notes())
     db.set_story(week_key(), text)
     return {"story": text}
+
+
+def rewards_turn(t: Turn):
+    v = rewards.rewards_view()
+    if coach.is_noise(t.text):
+        return {"unclear": True, "reply": NOISE}
+    got = [x for x in v["rewards"] if x["unlocked"]]
+    nxt = v["next"]
+    msg = f"आपने अब तक {v['tasks']} काम पूरे किए हैं, और {v['streak']} दिन लगातार। "
+    msg += f"{len(got)} इनाम खुल चुके हैं। " if got else "अभी कोई इनाम नहीं खुला, पहला काम करते ही खुलेगा। "
+    if nxt:
+        left = nxt["need"] - nxt["have"]
+        unit = "काम" if nxt["kind"] == "tasks" else "दिन लगातार"
+        msg += f"बस {left} {unit} और, और खुलेगा: {nxt['unlocks']}।"
+    return {"reply": msg}
+
+
+@app.get("/api/rewards")
+def get_rewards():
+    return rewards.rewards_view()
 
 
 @app.get("/api/leaderboard")

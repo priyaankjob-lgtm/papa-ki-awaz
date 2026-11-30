@@ -30,7 +30,7 @@ const CHIP_CODES = {
 const ASK_CHIPS = ["बच्चा रात को बार-बार उठता है, क्या करूँ?", "बच्चा खाना नहीं खाता", "लोग कहेंगे ये औरतों का काम है"];
 const TAB_INTRO = {
   potli: "ये आपकी पोटली है। कहानी सुननी हो तो 'कहानी' बोलिए।",
-  leaders: "ये हैं इस महीने के सुपर पापा। किसी को हौसला देना हो तो 'शाबाश' बोलिए।",
+  rewards: "ये हैं आपके इनाम। काम पूरा करने पर और रोज़ लगातार करने पर नए इनाम खुलते हैं। पूछिए, 'मेरा अगला इनाम क्या है?'",
   ask: "बच्चे के बारे में कुछ भी पूछिए। जैसे, बच्चा रात को बार-बार उठता है, क्या करूँ?",
 };
 
@@ -222,7 +222,7 @@ function defaultChips() {
   if (!S.onboarded) return S.chips || [];
   if (tab === "today") return S.today.chips;
   if (tab === "potli") return ["कहानी सुनाओ 📖", "मम्मी की बात 💬"];
-  if (tab === "leaders") return ["शाबाश! 👏", "मेरा नंबर? 🏆"];
+  if (tab === "rewards") return ["अगला इनाम? 🎁"];
   if (tab === "ask") return ASK_CHIPS;
   return [];
 }
@@ -231,7 +231,8 @@ function onChip(label) {
   if (label === "कहानी सुनाओ 📖") return playStory();
   if (label === "मम्मी की बात 💬") return startMother();
   if (label === "भैया से पूछो 🙋") return switchTab("ask");
-  if (label === "मेरा नंबर? 🏆") return submit("मेरा नंबर क्या है");
+  if (label === "अगला इनाम? 🎁") return submit("मेरा अगला इनाम क्या है");
+  if (label === "इनाम देखें 🎁") return switchTab("rewards");
   if (tab === "ask" && !CHIP_CODES[label]) return submit(label);
   submit(label.replace(/[^ऀ-ॿ\s]/g, "").trim(), CHIP_CODES[label]);
 }
@@ -240,7 +241,7 @@ function onChip(label) {
 function currentMode() {
   if (flow) return flow.mode;
   if (!S.onboarded) return "onboard";
-  return { today: "today", ask: "ask", leaders: "leaders", potli: "potli" }[tab];
+  return { today: "today", ask: "ask", rewards: "rewards", potli: "potli" }[tab];
 }
 
 async function submit(text, chip) {
@@ -483,26 +484,37 @@ async function playStory(text) {
   say(text, { music: true });
 }
 
-async function renderLeaders() {
-  const box = $("#tab-leaders");
-  const r = await api("/api/leaderboard");
+async function renderRewards() {
+  const box = $("#tab-rewards");
+  const v = await api("/api/rewards");
   box.innerHTML = "";
-  box.appendChild(el("div", "card", `<div class="today-title">🏆 इस महीने के सुपर पापा</div><div class="muted">पिछले 30 दिनों में सबसे ज़्यादा काम पूरे करने वाले पापा। (प्रोटोटाइप: बाकी पापा नमूना हैं, आपकी गिनती असली है।)</div>`));
-  const medal = ["🥇", "🥈", "🥉"];
-  r.rows.forEach((x) => {
-    const c = el("div", "card lb-row" + (x.me ? " me" : ""));
-    c.innerHTML = `<div class="rank">${medal[x.rank - 1] || x.rank}</div>
-      <div class="who"><b>${esc(x.name)}</b> ${x.place ? `<span class="muted">· ${esc(x.place)}</span>` : ""}
-        <div class="stats">✅ ${x.tasks} काम पूरे · ⭐ ${x.firsts} पहली बार · 👏 ${x.shabash}</div></div>
-      ${x.me ? "" : `<button class="shabash ${x.gave ? "given" : ""}">शाबाश 👏</button>`}`;
-    const b = c.querySelector(".shabash");
-    if (b && !x.gave) b.onclick = async (e) => {
-      e.stopPropagation();
-      await api(`/api/leaders/${x.id}/shabash`, {});
-      say(`आपकी शाबाशी ${x.name} तक पहुँच गई!`);
-      renderLeaders();
-    };
-    box.appendChild(c);
+  const nxt = v.next;
+  const nextLine = nxt
+    ? `अगला इनाम: <b>${nxt.emoji} ${esc(nxt.title)}</b> → ${esc(nxt.unlocks)}<div class="bar" style="margin-top:8px"><span style="width:${Math.round((nxt.have / nxt.need) * 100)}%"></span></div><div class="muted">${nxt.have}/${nxt.need} ${nxt.kind === "tasks" ? "काम" : "दिन लगातार"}</div>`
+    : "सारे इनाम खुल गए! 🎉";
+  box.appendChild(el("div", "card reward-head", `
+    <div class="today-title">🎁 आपके इनाम</div>
+    <div class="reward-stats"><div><b>${v.tasks}</b><span>काम पूरे ✅</span></div><div><b>${v.streak}</b><span>दिन लगातार 🔥</span></div></div>
+    <div class="timer">${nextLine}</div>`));
+  const groups = [["tasks", "✅ काम पूरा करने के इनाम"], ["streak", "🔥 रोज़ करने के इनाम"]];
+  groups.forEach(([kind, label]) => {
+    box.appendChild(el("h3", "", label));
+    v.rewards.filter((r) => r.kind === kind).forEach((r) => {
+      const c = el("div", "card reward" + (r.unlocked ? " open" : " locked-r"));
+      const need = kind === "tasks" ? `${r.need} काम` : `${r.need} दिन लगातार`;
+      c.innerHTML = `<div class="r-emoji">${r.unlocked ? r.emoji : "🔒"}</div>
+        <div style="flex:1">
+          <b>${esc(r.title)}</b> <span class="muted">· ${need}</span>
+          <div class="r-unlocks">${esc(r.unlocks)}</div>
+          ${r.unlocked ? `<div class="row">
+              <button class="btn primary r-play">▶ सुनिए</button>
+              ${r.share ? `<a class="btn green" target="_blank" style="text-decoration:none" href="https://wa.me/?text=${encodeURIComponent(r.share)}">WhatsApp पर भेजें</a>` : ""}
+            </div>` : `<div class="muted">${r.have}/${r.need}</div>`}
+        </div>`;
+      const pb = c.querySelector(".r-play");
+      if (pb) pb.onclick = (e) => { e.stopPropagation(); handsFree = false; say(r.speak, { music: r.id === "first" }); };
+      box.appendChild(c);
+    });
   });
 }
 
@@ -524,7 +536,7 @@ async function refresh() {
   renderHeader();
   renderToday();
   if (tab === "potli") await renderPotli();
-  if (tab === "leaders") await renderLeaders();
+  if (tab === "rewards") await renderRewards();
 }
 
 function switchTab(name, silent) {
@@ -536,7 +548,7 @@ function switchTab(name, silent) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + name));
   if (name === "potli") renderPotli();
-  if (name === "leaders") renderLeaders();
+  if (name === "rewards") renderRewards();
   if (name === "ask") renderAsk();
   setChips(defaultChips());
   if (!silent) say(name === "today" ? (S.onboarded ? S.today.prompt : S.prompt) : TAB_INTRO[name]);

@@ -151,3 +151,16 @@ nav#tabs button:disabled { opacity: .35; }
   padding: 8px 12px; font-weight: 800; font-size: 15px; }
 .shabash.given { background: var(--green); color: #fff; }
 nav#tabs button { font-size: 13px; }
+
+/* rewards */
+.reward-stats { display: flex; gap: 12px; margin-bottom: 10px; }
+.reward-stats div { flex: 1; background: var(--gold-bg); border-radius: 14px; padding: 10px; text-align: center; }
+.reward-stats b { display: block; font-size: 34px; color: var(--primary-d); line-height: 1.1; }
+.reward-stats span { font-size: 14px; color: var(--muted); font-weight: 700; }
+.reward-head .bar { height: 8px; background: #f1e3cf; border-radius: 6px; overflow: hidden; }
+.reward-head .bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--primary)); }
+.reward { display: flex; gap: 12px; align-items: flex-start; }
+.reward .r-emoji { font-size: 36px; width: 52px; text-align: center; }
+.reward .r-unlocks { font-size: 17px; margin-top: 2px; }
+.reward.open { border-color: var(--gold); background: linear-gradient(180deg, #fffaf0, #fff); }
+.reward.locked-r { opacity: .65; }
