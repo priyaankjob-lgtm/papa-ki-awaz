@@ -436,6 +436,7 @@ $("#demoToggle").onchange = async (e) => {
   stopSpeaking();
   S = await api("/api/demo", { on: e.target.checked });
   flow = null; fails = {}; askLog = [];
+  $("#heard").classList.add("hidden");
   renderHeader(); renderToday();
   switchTab("today", true);
   say(S.onboarded ? S.today.prompt : S.prompt);
