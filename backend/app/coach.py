@@ -188,8 +188,15 @@ async def extract(field: str, text: str) -> dict:
         f'पापा ने कहा: "{text}"\nइसमें से निकालो: {hints[field]}\n'
         'JSON: {"value": "<देवनागरी में मान, या null अगर साफ़ नहीं>", "unclear": true/false}',
     )
-    if j and (j.get("value") or j.get("unclear")):
-        return {"value": j.get("value"), "unclear": bool(j.get("unclear")) or not j.get("value")}
+    if j and j.get("value") and not j.get("unclear"):
+        return {"value": j.get("value"), "unclear": False}
+    # LLM unsure: for a short answer with no question in it, fall back to the rules
+    if field in ("name", "child_name") and len(text.split()) <= 6 and not has(norm(text), [" क्या ", " kya ", " कौन ", " kaun "]):
+        r = _rules_extract(field, text)
+        if not r.get("unclear"):
+            return r
+    if j:
+        return {"unclear": True}
 
     return _rules_extract(field, text)
 

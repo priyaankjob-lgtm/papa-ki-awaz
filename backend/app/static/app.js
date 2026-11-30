@@ -98,7 +98,18 @@ async function speak(text, opts = {}) {
 function afterSpeech() {
   setIndicator("idle");
   focusBox();
-  if (handsFree) startListening();
+  // small pause so the mic doesn't catch the tail of our own voice
+  if (handsFree) setTimeout(() => { if (handsFree && !busy && !audioEl) startListening(); }, 700);
+}
+
+// ignore text that is just our own last reply picked up by the mic (echo)
+function isEcho(text) {
+  const words = (t) => (t || "").replace(/[^\u0900-\u097Fa-zA-Z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 1);
+  const said = words(text);
+  if (!said.length || !lastSpoken) return false;
+  const spoken = new Set(words(lastSpoken));
+  const hit = said.filter((w) => spoken.has(w)).length;
+  return said.length >= 3 && hit / said.length >= 0.7;
 }
 
 function say(text, opts) {
@@ -191,7 +202,10 @@ function onTextChanged() {
   timer = setTimeout(() => submit($("#speech").value), 1500);
 }
 
-$("#speech").addEventListener("input", onTextChanged);   // Wispr Flow typing
+$("#speech").addEventListener("input", () => {   // Wispr Flow typing
+  if (rec) stopListening();   // don't let the browser mic and Wispr Flow both write
+  onTextChanged();
+});
 $("#speech").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit($("#speech").value); }
 });
@@ -248,6 +262,11 @@ async function submit(text, chip) {
   text = (text || "").trim();
   clearTimeout(timer);
   if (busy || (!text && !chip)) return;
+  if (!chip && isEcho(text)) {
+    $("#speech").value = "";
+    if (handsFree) setTimeout(startListening, 300);
+    return;
+  }
   busy = true;
   stopListening();
   stopSpeaking();
