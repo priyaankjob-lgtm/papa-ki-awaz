@@ -85,12 +85,12 @@ Browser (mobile web, Devanagari UI)
   └─ ◄── reply text ──► POST /api/tts ──► ElevenLabs / Sarvam / OpenAI ──► audio  (fallback: browser hi-IN voice)
 
 FastAPI (backend/app)
-  ├─ main.py        API + onboarding / today / ask / circle / mother flows
+  ├─ main.py        API + onboarding / timed task / ask / leaderboard / mother flows
   ├─ coach.py       LLM prompts (persona, safety) + rule-based fallback, noise detection, Roman→Devanagari
   ├─ curriculum.py  25-task ladder with easier versions and tips
   ├─ providers.py   Claude / OpenAI-compatible LLM, ElevenLabs / Sarvam / OpenAI TTS
   ├─ demo.py        रमेश + रिया demo data
-  └─ db.py          SQLite (profile, days, पोटली entries, circle, mother notes, stories)
+  └─ db.py          SQLite (profile, task windows, पोटली entries, leaderboard, mother notes, stories)
 ```
 
 Downstream dependencies: **Wispr Flow** (speech input), **Anthropic Claude** (understanding and replies), **ElevenLabs** (Hindi voice), browser Web Speech API (fallback STT/TTS).
