@@ -345,7 +345,7 @@ async def checkin(text: str, p: dict, task: dict, easier: dict, first_time_if_do
     elif outcome == "didnt":
         reply = f"कोई बात नहीं {name} भाई, कल छोटी सी कोशिश करें? कल बस इतना: {easier['text']}"
     else:
-        reply = f"ठीक है {name} भाई, कल पक्का! {child} आपका इंतज़ार करेगा।"
+        reply = f"ठीक है {name} भाई, कल पक्का! {child} को आपका इंतज़ार रहेगा।"
     return {
         "outcome": outcome,
         "feeling": feeling_rules(text),
