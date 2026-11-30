@@ -52,7 +52,7 @@ Voice order: ElevenLabs → Sarvam → OpenAI → browser `speechSynthesis` (hi-
 ## What's built (and works in this repo)
 
 1. **Voice onboarding (under 60 s):** name → child's name → age → nudge time → confirms back ("तो आप रमेश हैं, और रिया की उम्र तीन साल है। सही है?") → asks consent to save notes privately. Roman names are converted to Devanagari.
-2. **आज (Today):** one task from a **25-step ladder**: खेल → खाना खिलाना → नहलाना → सुलाना → घर के काम. Saying "कुछ और" offers two alternatives ("पहला / दूसरा").
+2. **आज (Today):** one task from a **25-step ladder**: खेल → खाना खिलाना → सीखना-सिखाना (कहानी, गिनती, रंग) → सुलाना → घर के काम. Saying "कुछ और" offers two alternatives ("पहला / दूसरा").
 3. **Evening check-in:** "आज का काम कैसा रहा?" The LLM classifies **did it / struggled / didn't / later** plus his feeling.
    - Did it → celebrates using his own words, saves to पोटली, marks a category's first success as **⭐ पहली बार**, moves one step up the ladder.
    - Struggled → "पहली बार सबके साथ ऐसा होता है।" + one tip + an easier version tomorrow.

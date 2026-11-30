@@ -307,7 +307,7 @@ function renderToday() {
     <div class="task-text">${esc(t.text)}</div>
     <div class="tip">💡 ${esc(t.tip)}</div>
     <div class="ladder">${ladder}</div>
-    <div class="cats"><span>खेल</span><span>खाना</span><span>नहलाना</span><span>सुलाना</span><span>घर</span></div>`);
+    <div class="cats"><span>खेल</span><span>खाना</span><span>सीखना</span><span>सुलाना</span><span>घर</span></div>`);
   box.appendChild(card);
   if (S.today.alts) {
     S.today.alts.forEach((a, i) => box.appendChild(el("div", "card", `<span class="badge soft">${i === 0 ? "पहला" : "दूसरा"}</span><div class="task-text" style="font-size:18px">${esc(a.text)}</div>`)));
