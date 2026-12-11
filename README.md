@@ -39,6 +39,20 @@ docker compose up --build
 
 Voice order: ElevenLabs → Sarvam → OpenAI → browser `speechSynthesis` (hi-IN). Data is stored in SQLite in the `papa-data` Docker volume.
 
+### Field test mode (real fathers)
+
+For a formative study with a small group of fathers, run with:
+
+```bash
+MULTI_USER=1 FIELD_MODE=1 ADMIN_KEY=<long-random-string> docker compose up --build
+```
+
+- **MULTI_USER=1**: each phone gets a random id in a cookie and its own SQLite file (`/data/users/<id>.db`). Fathers never see each other's data. If a father clears his browser data or switches phone, he starts fresh.
+- **FIELD_MODE=1**: hides the demo toggle, the clock-skip button and the AI status pill, blocks `/api/demo` and `/api/skip`, and does not load the sample "other fathers".
+- **ADMIN_KEY**: the field team can download everyone's data as JSON from `/api/admin/export?key=<ADMIN_KEY>` (ids are shortened). Keep the key private.
+
+`render.yaml` deploys this mode on Render with a persistent disk.
+
 ---
 
 ## How the voice works

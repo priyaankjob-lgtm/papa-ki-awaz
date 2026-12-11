@@ -1,0 +1,33 @@
+# Render blueprint: field-test deploy (one Docker web service + a 1 GB disk for SQLite).
+# Render dashboard > New > Blueprint > pick this repo. Fill the secret keys when asked.
+services:
+  - type: web
+    name: papa-ki-awaz
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    region: singapore
+    disk:
+      name: papa-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: MULTI_USER
+        value: "1"
+      - key: FIELD_MODE
+        value: "1"
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_MODEL
+        value: claude-haiku-5-5
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: TASK_HOURS
+        value: "12"
+      - key: REMINDER_HOURS
+        value: "6"

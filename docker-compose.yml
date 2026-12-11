@@ -19,6 +19,10 @@ services:
       - OPENAI_TTS_KEY=${OPENAI_TTS_KEY:-}
       - TASK_HOURS=${TASK_HOURS:-12}
       - REMINDER_HOURS=${REMINDER_HOURS:-6}
+      # Field test with real fathers: MULTI_USER=1 FIELD_MODE=1 and set ADMIN_KEY
+      - MULTI_USER=${MULTI_USER:-0}
+      - FIELD_MODE=${FIELD_MODE:-0}
+      - ADMIN_KEY=${ADMIN_KEY:-}
     volumes:
       - papa-data:/data
     restart: unless-stopped
