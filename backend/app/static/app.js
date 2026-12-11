@@ -360,6 +360,11 @@ function renderHeader() {
   const tts = { elevenlabs: "आवाज़: ElevenLabs", sarvam: "आवाज़: Sarvam", openai: "आवाज़: OpenAI", browser: "आवाज़: browser" }[st.tts];
   $("#statusPill").textContent = `${llm} · ${tts}`;
   $("#demoToggle").checked = !!S.demo;
+  if (S.field) {
+    $("#demoToggle").closest("label").style.display = "none";
+    $("#skip").style.display = "none";
+    $("#statusPill").style.display = "none";
+  }
   document.querySelectorAll("#tabs button").forEach((b) => { b.disabled = !S.onboarded && b.dataset.tab !== "today"; });
 }
 
