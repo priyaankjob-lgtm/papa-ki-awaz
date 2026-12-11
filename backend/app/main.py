@@ -1,9 +1,11 @@
+import hmac
 import os
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -14,9 +16,45 @@ app = FastAPI(title="Papa Ki Awaz")
 STATIC = Path(__file__).parent / "static"
 
 
+ADMIN_KEY = os.getenv("ADMIN_KEY", "").strip()
+COOKIE = "pka_uid"
+
+
 @app.on_event("startup")
 def startup():
-    db.init()
+    if not db.MULTI_USER:
+        db.init()
+
+
+@app.middleware("http")
+async def per_user(request: Request, call_next):
+    """MULTI_USER: each browser gets a random id in a cookie and its own database."""
+    if not db.MULTI_USER or not request.url.path.startswith("/api/") or request.url.path.startswith("/api/admin"):
+        return await call_next(request)
+    uid = request.cookies.get(COOKIE)
+    new = not db.valid_uid(uid)
+    if new:
+        uid = uuid.uuid4().hex
+    db.use_user(uid)
+    response = await call_next(request)
+    if new:
+        response.set_cookie(COOKIE, uid, max_age=60 * 60 * 24 * 365, httponly=True, samesite="lax",
+                            secure=request.url.scheme == "https")
+    return response
+
+
+@app.get("/api/admin/export")
+def admin_export(key: str = ""):
+    """Field team only: all fathers' data as JSON. Needs ADMIN_KEY."""
+    if not ADMIN_KEY or not hmac.compare_digest(key, ADMIN_KEY):
+        raise HTTPException(status_code=403)
+    if not db.MULTI_USER:
+        return {"users": {"single": db.export_current()}}
+    users = {}
+    for uid in db.all_user_ids():
+        db.use_user(uid)
+        users[uid[:8]] = db.export_current()
+    return JSONResponse({"users": users, "count": len(users)})
 
 
 # ---------------- helpers ----------------
@@ -117,7 +155,7 @@ def today_view(p):
 
 def state():
     p = db.profile()
-    out = {"status": providers.status(), "demo": db.get_setting("demo", False),
+    out = {"status": providers.status(), "demo": db.get_setting("demo", False), "field": db.FIELD_MODE,
            "today_date": db.today().isoformat(), "server_now": iso(db.now())}
     if not p or p["stage"] != "done":
         p = p or db.ensure_profile()
@@ -401,6 +439,8 @@ def leader_shabash(lid: int):
 @app.post("/api/skip")
 def skip():
     """Demo only: move the clock to the next event (reminder, then next task)."""
+    if db.FIELD_MODE:
+        raise HTTPException(status_code=403)
     c = db.current_cycle()
     now = db.now()
     target = None
@@ -421,6 +461,8 @@ class Demo(BaseModel):
 
 @app.post("/api/demo")
 def demo(body: Demo):
+    if db.FIELD_MODE:
+        raise HTTPException(status_code=403)
     db.wipe()
     if body.on:
         from .demo import seed
@@ -430,8 +472,13 @@ def demo(body: Demo):
 
 
 @app.get("/")
-def index():
-    return FileResponse(STATIC / "index.html")
+def index(request: Request):
+    resp = FileResponse(STATIC / "index.html")
+    # Give a new phone its id on the first page load, before the app's parallel API calls.
+    if db.MULTI_USER and not db.valid_uid(request.cookies.get(COOKIE)):
+        resp.set_cookie(COOKIE, uuid.uuid4().hex, max_age=60 * 60 * 24 * 365, httponly=True, samesite="lax",
+                        secure=request.url.scheme == "https")
+    return resp
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

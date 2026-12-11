@@ -1,9 +1,42 @@
+import contextvars
 import json
 import os
+import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
 DB_PATH = os.getenv("DB_PATH", "/data/papa.db")
+# MULTI_USER=1: every phone/browser gets its own SQLite file under DATA_DIR/users/.
+MULTI_USER = os.getenv("MULTI_USER", "0") == "1"
+# FIELD_MODE=1: for real fathers (formative test). No demo data, no fake "other fathers",
+# demo toggle and clock-skip are switched off.
+FIELD_MODE = os.getenv("FIELD_MODE", "0") == "1"
+DATA_DIR = os.getenv("DATA_DIR", os.path.dirname(DB_PATH) or "/data")
+USERS_DIR = os.path.join(DATA_DIR, "users")
+_current_path: contextvars.ContextVar[str] = contextvars.ContextVar("db_path", default=DB_PATH)
+_UID_RE = re.compile(r"^[a-f0-9]{32}$")
+
+
+def valid_uid(uid: str | None) -> bool:
+    return bool(uid and _UID_RE.match(uid))
+
+
+def user_path(uid: str) -> str:
+    return os.path.join(USERS_DIR, f"{uid}.db")
+
+
+def use_user(uid: str):
+    """Point every db call in this request at this user's own database (creating it if new)."""
+    path = user_path(uid)
+    _current_path.set(path)
+    if not os.path.exists(path):
+        init()
+
+
+def all_user_ids() -> list[str]:
+    if not os.path.isdir(USERS_DIR):
+        return []
+    return sorted(f[:-3] for f in os.listdir(USERS_DIR) if f.endswith(".db") and valid_uid(f[:-3]))
 TZ_OFFSET_MIN = int(os.getenv("TZ_OFFSET_MIN", "330"))  # India Standard Time
 
 SCHEMA = """
@@ -44,8 +77,9 @@ CREATE TABLE IF NOT EXISTS leaders (
 
 
 def conn() -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
-    c = sqlite3.connect(DB_PATH)
+    path = _current_path.get()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    c = sqlite3.connect(path)
     c.row_factory = sqlite3.Row
     return c
 
@@ -53,6 +87,8 @@ def conn() -> sqlite3.Connection:
 def init():
     with conn() as c:
         c.executescript(SCHEMA)
+    if FIELD_MODE:
+        return
     if not circle_notes():
         seed_circle()
     if not leaders():
@@ -270,5 +306,16 @@ def wipe():
     with conn() as c:
         for t in ["settings", "profile", "day", "entries", "circle", "mother", "story", "cycle", "leaders"]:
             c.execute(f"DELETE FROM {t}")
+    if FIELD_MODE:
+        return
     seed_circle()
     seed_leaders()
+
+
+def export_current() -> dict:
+    """Everything stored for the current user, for the field team's analysis."""
+    with conn() as c:
+        out = {}
+        for t in ["profile", "entries", "cycle", "mother", "story", "settings"]:
+            out[t] = [dict(r) for r in c.execute(f"SELECT * FROM {t}")]
+        return out
